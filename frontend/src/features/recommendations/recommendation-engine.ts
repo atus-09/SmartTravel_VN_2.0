@@ -86,6 +86,8 @@ export interface RankedRecommendation {
   reviewCount: number;
   minPrice: number | null;
   maxPrice: number | null;
+  priceUnit: string | null;
+  isBudgetFriendly: boolean;
   currency: string;
   distanceKm: number | null;
   spaceLabel: SpaceType;
@@ -511,16 +513,18 @@ export function rankAndFilterPlaces(params: {
       if (!tokens.every(token => searchable.includes(token))) continue;
     }
 
-    // Hard Filter 3: Budget (keep null price distinct from 0₫)
+    // Hard Filter 3: Budget (keep null price distinct from 0₫ and respect price_unit when present)
     const rawMinPrice = place.price_min ?? place.price;
     const minPrice = rawMinPrice === null || rawMinPrice === undefined || rawMinPrice === '' || !Number.isFinite(Number(rawMinPrice))
       ? null : Number(rawMinPrice);
     const rawMaxPrice = place.price_max;
     const maxPrice = rawMaxPrice === null || rawMaxPrice === undefined || rawMaxPrice === '' || !Number.isFinite(Number(rawMaxPrice))
       ? null : Number(rawMaxPrice);
+    const priceUnit = typeof place.price_unit === 'string' && place.price_unit.trim() ? place.price_unit.trim() : null;
 
     if (hasBudgetFilter) {
       if (params.budgetBasis && place.price_basis && place.price_basis !== params.budgetBasis) continue;
+      if (params.budgetBasis && priceUnit && priceUnit !== params.budgetBasis) continue;
       if (place.currency && place.currency !== 'VND') continue;
       const effectivePrice = minPrice ?? maxPrice;
       if (effectivePrice === null) continue;
@@ -685,6 +689,8 @@ export function rankAndFilterPlaces(params: {
       reviewCount,
       minPrice,
       maxPrice,
+      priceUnit,
+      isBudgetFriendly: false,
       currency: typeof place.currency === 'string' ? place.currency : 'VND',
       distanceKm,
       spaceLabel,
