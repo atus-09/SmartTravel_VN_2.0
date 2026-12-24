@@ -63,12 +63,20 @@ const pass = (name, detail) => {
 };
 
 try {
-  // 1. Open /goi-y directly and wait explicitly for real backend ranking call
+  // 0. Open unfiltered /goi-y first and verify 3 Nearby groups with 0 AI calls
+  await page.goto(`${baseUrl}/goi-y`, { waitUntil: 'domcontentloaded' });
+  await page.locator('#rec-hero-heading').waitFor({ state: 'visible' });
+  await page.getByTestId('nearby-three-groups').waitFor({ state: 'visible', timeout: 20000 });
+  await page.waitForTimeout(400);
+  assert.equal(rankCalls.length, 0, 'Unfiltered /goi-y must make 0 /recommendations/rank calls');
+  pass('goi_y_nearby_default_zero_ai', '3 Nearby groups rendered on default /goi-y with 0 AI calls');
+
+  // 1. Open filtered /goi-y and wait explicitly for real backend ranking call
   const initialRankPromise = page.waitForResponse(
     res => new URL(res.url()).pathname.endsWith('/api/intelligence/api/v1/recommendations/rank'),
     { timeout: 20000 },
   );
-  await page.goto(`${baseUrl}/goi-y`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${baseUrl}/goi-y?visit_time=MORNING`, { waitUntil: 'domcontentloaded' });
   await page.locator('#rec-hero-heading').waitFor({ state: 'visible' });
   const initialRankRes = await initialRankPromise;
   const initialRankBody = await initialRankRes.json();
