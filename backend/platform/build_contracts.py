@@ -37,9 +37,11 @@ USER = obj({'user_id': U, 'display_name': S, 'status': enum('ACTIVE', 'DISABLED'
 STATUS = obj({'user_id': U, 'status': enum('ACTIVE', 'DISABLED', 'DELETED'), 'version': V})
 TOKEN = obj({'access_token': S, 'refresh_token': S, 'token_type': enum('Bearer'), 'expires_in': {'type':'integer','minimum':1}})
 TAXON = obj({'id': U, 'name': S, 'active': B, 'version': V})
+CATEGORY = obj({'id': U, 'code': {'type': 'string', 'minLength': 1, 'maxLength': 64}, 'name': S, 'active': B, 'version': V}, ['id', 'name', 'active', 'version'])
 GEO = obj({'id': U, 'name': S, 'parent_id': {'type':['string','null'],'format':'uuid'}, 'level': enum('COUNTRY','PROVINCE','DISTRICT','WARD'), 'aliases': arr(S), 'version': V})
 DEST = obj({'destination_id': U, 'name': S, 'status': enum('ACTIVE','INACTIVE'), 'geographic_unit_ids': arr(U), 'version': V})
 HOURS = obj({'weekday': {'type':'integer','minimum':0,'maximum':6}, 'open': {'type':'string','pattern':'^([01][0-9]|2[0-3]):[0-5][0-9]$'}, 'close': {'type':'string','pattern':'^([01][0-9]|2[0-3]):[0-5][0-9]$'}, 'overnight': B})
+PRICE_UNIT = {'type': ['string', 'null'], 'enum': ['PER_PERSON', 'PER_NIGHT', 'PER_VISIT', 'PER_ITEM', None]}
 PLACE = obj({'place_id': U, 'name': S, 'name_en': {'type':['string','null'],'maxLength':240}, 'address': S,
     'description': {'type':['string','null']}, 'status': enum('DRAFT','PUBLISHED','HIDDEN','ARCHIVED'), 'version': V,
     **POINT['properties'], 'category_ids': arr(U), 'tag_ids': arr(U), 'amenity_ids': arr(U), 'geographic_unit_id': U,
@@ -49,13 +51,15 @@ PLACE = obj({'place_id': U, 'name': S, 'name_en': {'type':['string','null'],'max
     'review_count': {'type':['integer','null'],'minimum':0}, 'currency': enum('VND'),
     'opening_hours': arr(HOURS, 28), 'media_keys': arr(S), 'source_version': V})
 PUBLIC_PLACE = obj({**PLACE['properties'], 'status': enum('PUBLISHED')})
+CATALOG_PLACE = obj({**PLACE['properties'], 'price_unit': PRICE_UNIT}, list(PLACE['properties']))
+CATALOG_PUBLIC_PLACE = obj({**CATALOG_PLACE['properties'], 'status': enum('PUBLISHED')}, list(PLACE['properties']))
 # HTTP read metadata must not silently change the frozen v1 event payload or
 # permit clients to write server-owned rating/publication fields.
 PLACE_EVENT = obj({k:v for k,v in PLACE['properties'].items() if k not in {
     'name_en','address','description','price_min','price_max','rating_avg','review_count'}})
-PLACE_WRITE = patch(obj({k:PLACE['properties'][k] for k in (
-    'name','address','description','latitude','longitude','category_ids',
-    'tag_ids','amenity_ids','geographic_unit_id','destination_ids','price','currency',
+PLACE_WRITE = patch(obj({k:CATALOG_PLACE['properties'][k] for k in (
+    'name','name_en','address','description','latitude','longitude','category_ids',
+    'tag_ids','amenity_ids','geographic_unit_id','destination_ids','price','price_max','price_unit','currency',
     'opening_hours','media_keys')}))
 OFFER = obj({'offering_id':U,'place_id':U,'type':enum('SERVICE','TOUR','EVENT','ACTIVITY','EXPERIENCE'),'name':S,'price':{'type':['number','null'],'minimum':0},'currency':enum('VND'),'version':V})
 BUSINESS = obj({'business_id':U,'name':S,'status':enum('PENDING','VERIFIED','SUSPENDED'),'version':V})
@@ -182,12 +186,15 @@ op('identity','/internal/v1/users/status/batch','post','userStatusBatch',IDS,bat
 op('identity','/internal/v1/users/preferences/batch','post','preferencesBatch',IDS,batch(obj({'user_id':U,**PREF['properties']})),scope='identity:preferences:read')
 op('identity','/internal/v1/deletion-requests/{request_id}','get','deletionStatus',response=ACK,scope='identity:deletion:read')
 # Catalog public reads and protected administration.
-crud('catalog','/api/v1/admin/places',PLACE,'place_id',create=PLACE_WRITE,update=PLACE_WRITE)
-op('catalog','/api/v1/places','get','searchPlaces',response=page(PUBLIC_PLACE),public=True,queries={'q':S,'categoryId':U,'geographicUnitId':U,'destinationId':U,'minPrice':N,'maxPrice':N,'minRating':{'type':'number','minimum':0,'maximum':5},'lat':POINT['properties']['latitude'],'lon':POINT['properties']['longitude'],'radiusM':{'type':'number','minimum':1},'type':S})
-op('catalog','/api/v1/places/{place_id}','get','getPlace',response=PUBLIC_PLACE,public=True)
-op('catalog','/api/v1/admin/places/{place_id}/status','put','placeStatus',obj({'status':enum('DRAFT','PUBLISHED','HIDDEN','ARCHIVED')}),PLACE,scope='catalog:admin',version=True)
-for name, model, key in [('geographic-units',GEO,'id'),('destinations',DEST,'destination_id'),('categories',TAXON,'id'),('tags',TAXON,'id'),('amenities',TAXON,'id'),('offerings',OFFER,'offering_id')]:
-    crud('catalog','/api/v1/admin/'+name,model,key)
+crud('catalog','/api/v1/admin/places',CATALOG_PLACE,'place_id',create=PLACE_WRITE,update=PLACE_WRITE)
+op('catalog','/api/v1/places','get','searchPlaces',response=page(CATALOG_PUBLIC_PLACE),public=True,queries={'q':S,'categoryId':U,'geographicUnitId':U,'destinationId':U,'minPrice':N,'maxPrice':N,'minRating':{'type':'number','minimum':0,'maximum':5},'lat':POINT['properties']['latitude'],'lon':POINT['properties']['longitude'],'radiusM':{'type':'number','minimum':1},'type':S})
+op('catalog','/api/v1/places/{place_id}','get','getPlace',response=CATALOG_PUBLIC_PLACE,public=True)
+op('catalog','/api/v1/admin/places/{place_id}/status','put','placeStatus',obj({'status':enum('DRAFT','PUBLISHED','HIDDEN','ARCHIVED')}),CATALOG_PLACE,scope='catalog:admin',version=True)
+for name, model, key in [('geographic-units',GEO,'id'),('destinations',DEST,'destination_id'),('categories',CATEGORY,'id'),('tags',TAXON,'id'),('amenities',TAXON,'id'),('offerings',OFFER,'offering_id')]:
+    if name == 'categories':
+        crud('catalog','/api/v1/admin/'+name,model,key,create=patch(CATEGORY,['id']),update=patch(CATEGORY,['id','code']))
+    else:
+        crud('catalog','/api/v1/admin/'+name,model,key)
     op('catalog','/api/v1/'+name,'get','public_'+name.replace('-','_'),response=page(model),public=True)
 # Unknown persisted offering prices are null, never an invented zero. Keep
 # existing write schemas unchanged: supplied prices must remain numeric.
@@ -207,10 +214,10 @@ CHANGE=obj({'change_request_id':U,'claim_id':U,'fields':FIELDS,'expected_version
 op('catalog','/api/v1/claims/{claim_id}/change-requests','post','changeRequest',obj({'fields':FIELDS,'expected_version':V}),CHANGE,202,idem=True)
 for resource in ['claims','change-requests','business-verifications','media']:
     op('catalog',f'/api/v1/admin/{resource}/{{id}}/review','post','adminReview_'+resource.replace('-','_'),obj({'action':enum('APPROVE','REJECT','REVOKE'),'reason':S}),ACK,202,scope='catalog:admin',version=True,idem=True)
-op('catalog','/internal/v1/places/batch','post','placeBatch',IDS,batch(PUBLIC_PLACE),scope='catalog:places:read')
+op('catalog','/internal/v1/places/batch','post','placeBatch',IDS,batch(CATALOG_PUBLIC_PLACE),scope='catalog:places:read')
 op('catalog','/internal/v1/places/validate','post','validatePlaces',IDS,batch(obj({'place_id':U,'public':B,'version':V})),scope='catalog:places:read')
-op('catalog','/internal/v1/places/snapshot','get','placeSnapshot',response=page(PLACE),scope='catalog:places:read')
-op('catalog','/internal/v1/places/candidates','post','placeCandidates',obj({'name':S,**POINT['properties']}),batch(PLACE),scope='catalog:candidates:read')
+op('catalog','/internal/v1/places/snapshot','get','placeSnapshot',response=page(CATALOG_PLACE),scope='catalog:places:read')
+op('catalog','/internal/v1/places/candidates','post','placeCandidates',obj({'name':S,**POINT['properties']}),batch(CATALOG_PLACE),scope='catalog:candidates:read')
 # Community: content moderation is separate from owner edits.
 op('community','/api/v1/places/{place_id}/reviews','get','placeReviews',response=page(REVIEW),public=True)
 op('community','/api/v1/places/{place_id}/reviews','post','createReview',obj({'rating':REVIEW['properties']['rating'],'content':S,'media_keys':arr(S)}),REVIEW,201,idem=True)
