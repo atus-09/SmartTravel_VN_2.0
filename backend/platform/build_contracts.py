@@ -318,6 +318,29 @@ event('identity.preferences.changed.v1','identity',['intelligence'],obj({'user_i
 event('identity.user.deletion-requested.v1','identity',[s for s in SERVICES if s!='identity'],obj({'deletion_request_id':U,'user_id':U,'policy_version':V}),'deletion')
 event('domain.user-data-deleted.v1',[s for s in SERVICES if s!='identity'],['identity'],obj({'deletion_request_id':U,'service':enum(*[s for s in SERVICES if s!='identity']),'status':enum('COMPLETED','FAILED'),'artifact_handling':S}),'deletion')
 event('catalog.place.upserted.v1','catalog',['community','trip','intelligence'],PLACE_EVENT,'place')
+PRICING_UNIT_NULLABLE = {'type': ['string', 'null'], 'enum': ['PER_ITEM', 'PER_PERSON', 'PER_TICKET', 'PER_VISIT', 'PER_NIGHT', None]}
+PRICING_ITEM = obj({
+    'offering_id': {'type': ['string', 'null'], 'format': 'uuid'},
+    'is_primary': B,
+    'price_min': {'type': ['number', 'null'], 'minimum': 0},
+    'price_max': {'type': ['number', 'null'], 'minimum': 0},
+    'price_unit': PRICING_UNIT_NULLABLE,
+    'price_status': enum('VERIFIED', 'FREE'),
+    'source_url': {'type': ['string', 'null'], 'maxLength': 1024},
+    'verified_at': {'type': ['string', 'null'], 'format': 'date-time'},
+})
+PLACE_PRICING_EVENT = obj({'place_id': U, 'pricing_version': V, 'currency': enum('VND'), 'items': arr(PRICING_ITEM, 100)})
+event('catalog.place.pricing.changed.v1','catalog',['intelligence'],PLACE_PRICING_EVENT,'place')
+messages['catalog.place.pricing.changed.v1']['example']['payload']['items'] = [{
+    'offering_id': None,
+    'is_primary': True,
+    'price_min': 50000,
+    'price_max': 150000,
+    'price_unit': 'PER_ITEM',
+    'price_status': 'VERIFIED',
+    'source_url': 'https://example.invalid/menu',
+    'verified_at': '2026-10-08T00:00:00Z',
+}]
 event('catalog.place.visibility-changed.v1','catalog',['community','trip','intelligence'],obj({'place_id':U,'status':enum('PUBLISHED','HIDDEN','ARCHIVED'),'version':V}),'place')
 event('catalog.destination.changed.v1','catalog',['trip','intelligence'],DEST,'destination')
 event('catalog.category.changed.v1','catalog',['identity','intelligence'],obj({'category_id':U,'name':S,'active':B,'version':V}),'category')
