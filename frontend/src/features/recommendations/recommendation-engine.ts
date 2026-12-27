@@ -279,45 +279,67 @@ export function buildLocationOptions(
   }
 
   const options: LocationOption[] = [];
+  const destAliasNorms = new Set<string>();
+  const activeDestinations = destinations.filter(
+    d => !isTestFixture(d) && !['INACTIVE', 'ARCHIVED', 'HIDDEN'].includes(String(d.status ?? '').toUpperCase()),
+  );
+  for (const dest of activeDestinations) {
+    if (Array.isArray(dest.aliases)) {
+      for (const a of dest.aliases) {
+        if (typeof a === 'string' && a.trim()) destAliasNorms.add(normalizeText(a));
+      }
+    }
+    const dn = localizedName(dest, locale);
+    if (dn) destAliasNorms.add(normalizeText(dn));
+  }
+
+  const provinceIdSet = new Set<string>();
   for (const unit of cleanUnits) {
     const level = String(unit.level ?? '');
     if (!['PROVINCE', 'CITY', 'DISTRICT'].includes(level)) continue;
     const id = String(unit.geographic_unit_id ?? unit.id);
     const cityName = localizedName(unit, locale);
     if (!cityName) continue;
+    if (level === 'PROVINCE') provinceIdSet.add(id);
+    // Avoid duplicating district entries (e.g. "Quận 1") covered by destination_aliases.
+    if (level === 'DISTRICT' && destAliasNorms.has(normalizeText(cityName))) continue;
     const countryLabel = findCountryName(unit);
     const label = countryLabel && normalizeText(cityName) !== normalizeText(countryLabel)
       ? `${cityName}, ${countryLabel}`
       : cityName;
+    const unitAliases = Array.isArray(unit.aliases) ? unit.aliases.map(String).join(' ') : '';
     const coord = geoCoords.get(id);
     options.push({
       id,
       kind: 'geo',
       label,
       countryLabel,
-      searchText: normalizeText(`${cityName} ${countryLabel}`),
+      searchText: normalizeText(`${cityName} ${countryLabel} ${unitAliases}`),
       latitude: coord ? coord.latSum / coord.count : undefined,
       longitude: coord ? coord.lonSum / coord.count : undefined,
     });
   }
 
-  for (const dest of destinations.filter(d => !isTestFixture(d) && !['INACTIVE', 'ARCHIVED'].includes(String(d.status ?? '')))) {
+  for (const dest of activeDestinations) {
     const id = String(dest.destination_id ?? dest.id);
     const destName = localizedName(dest, locale);
     if (!destName) continue;
-    const firstGeoId = Array.isArray(dest.geographic_unit_ids) && dest.geographic_unit_ids[0]
-      ? String(dest.geographic_unit_ids[0]) : '';
+    const scopeIds = Array.isArray(dest.geographic_unit_ids) ? dest.geographic_unit_ids.map(String) : [];
+    // Hide province-wide sample destinations when their province is present in options.
+    if (scopeIds.some(sid => provinceIdSet.has(sid))) continue;
+    const firstGeoId = scopeIds[0] ?? '';
     const firstUnit = firstGeoId ? unitMap.get(firstGeoId) : undefined;
     const countryLabel = firstUnit ? findCountryName(firstUnit) : (locale === 'en' ? 'Vietnam' : 'Việt Nam');
     const label = `${destName}, ${countryLabel}`;
     if (options.some(o => normalizeText(o.label) === normalizeText(label))) continue;
+    const destAliases = Array.isArray(dest.aliases) ? dest.aliases.map(String).join(' ') : '';
     const coord = destCoords.get(id);
     options.push({
       id,
       kind: 'destination',
       label,
       countryLabel,
-      searchText: normalizeText(`${destName} ${countryLabel}`),
+      searchText: normalizeText(`${destName} ${countryLabel} ${destAliases}`),
       latitude: coord ? coord.latSum / coord.count : undefined,
       longitude: coord ? coord.lonSum / coord.count : undefined,
     });
@@ -496,9 +518,11 @@ export function rankAndFilterPlaces(params: {
 
     if (filters.geographicUnitId) {
       if (!placeGeoId || !belongsToGeo(placeGeoId, filters.geographicUnitId)) continue;
-    } else if (filters.destinationId) {
+    }
+    if (filters.destinationId) {
       if (!placeDestIds.includes(filters.destinationId)) continue;
-    } else if (normQuery) {
+    }
+    if (!filters.geographicUnitId && !filters.destinationId && normQuery) {
       const geo = placeGeoId ? unitMap.get(placeGeoId) : undefined;
       const parentGeo = geo?.parent_id ? unitMap.get(String(geo.parent_id)) : undefined;
       const destNames = placeDestIds.map(id => {

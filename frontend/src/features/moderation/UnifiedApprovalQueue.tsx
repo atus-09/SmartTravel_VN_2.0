@@ -86,7 +86,7 @@ export function UnifiedApprovalQueue({
   async function loadReferenceData() {
     if (geoUnits.length > 0 && categories.length > 0) return;
     const [geoRes, catRes] = await Promise.allSettled([
-      travel.read<Page>('catalog', '/geographic-units?limit=100'),
+      travel.readAll('catalog', '/geographic-units'),
       travel.read<Page>('catalog', '/categories?limit=100'),
     ]);
     if (geoRes.status === 'fulfilled') setGeoUnits(geoRes.value.items ?? []);
