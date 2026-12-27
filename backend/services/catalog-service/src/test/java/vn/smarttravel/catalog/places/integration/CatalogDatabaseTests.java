@@ -523,4 +523,72 @@ class CatalogDatabaseTests {
             status.setRollbackOnly();
         });
     }
+
+    @Test void v12IsolatedFullMigrationCoversMissingInsertIdempotentRerunAndFullRollback() throws Exception {
+        String migrationSql = java.nio.file.Files.readString(
+                java.nio.file.Path.of("src/main/resources/db/migration/V12__category_codes_and_price_unit.sql")
+        );
+        String guardBlock = loadV12GuardBlock();
+        var migrationDs = new DriverManagerDataSource(
+                System.getenv("DB_URL"),
+                System.getenv("DB_MIGRATION_USER"),
+                System.getenv("DB_MIGRATION_PASSWORD")
+        );
+        var migDb = new JdbcTemplate(migrationDs);
+        var tx = new org.springframework.transaction.support.TransactionTemplate(new DataSourceTransactionManager(migrationDs));
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        String schemaOk = "v12_ok_" + suffix;
+        String schemaRollbackD = "v12_rbd_" + suffix;
+        String schemaRollbackE = "v12_rbe_" + suffix;
+        try {
+            for (String schema : List.of(schemaOk, schemaRollbackD, schemaRollbackE)) {
+                migDb.execute("CREATE SCHEMA " + schema);
+                migDb.execute("CREATE TABLE " + schema + ".categories (category_id uuid PRIMARY KEY, parent_id uuid, code text UNIQUE NOT NULL, name_vi text NOT NULL, name_en text, active boolean NOT NULL DEFAULT true)");
+                migDb.execute("CREATE TABLE " + schema + ".places (place_id uuid PRIMARY KEY, name_vi text NOT NULL)");
+            }
+
+            // (a) Missing rows -> INSERT with seed category_id, code, name_vi, name_en, active=true + price_unit column
+            String okSql = migrationSql.replace("catalog.", schemaOk + ".");
+            String okGuard = guardBlock.replace("catalog.", schemaOk + ".");
+            migDb.execute(okSql);
+            assertThat(migDb.queryForObject("SELECT count(*) FROM " + schemaOk + ".categories", Integer.class)).isEqualTo(12);
+            var homestay = migDb.queryForMap("SELECT category_id, code, name_vi, name_en, active FROM " + schemaOk + ".categories WHERE code='homestay'");
+            assertThat(homestay.get("category_id")).isEqualTo(UUID.fromString("20000000-0000-0000-0000-000000000008"));
+            assertThat(homestay.get("name_vi")).isEqualTo("Homestay");
+            assertThat(homestay.get("name_en")).isEqualTo("Homestay");
+            assertThat(homestay.get("active")).isEqualTo(true);
+            assertThat(migDb.queryForObject("SELECT count(*) FROM information_schema.columns WHERE table_schema=? AND table_name='places' AND column_name='price_unit'", Integer.class, schemaOk)).isEqualTo(1);
+
+            // (b) Idempotent re-run on already-valid canonical rows
+            var idsBefore = migDb.queryForList("SELECT category_id::text FROM " + schemaOk + ".categories ORDER BY code", String.class);
+            migDb.execute(okGuard);
+            var idsAfter = migDb.queryForList("SELECT category_id::text FROM " + schemaOk + ".categories ORDER BY code", String.class);
+            assertThat(idsAfter).isEqualTo(idsBefore).hasSize(12);
+
+            // (d) Full DDL+DO migration rollback when canonical code is held by an unrelated row
+            UUID unrelatedId = UUID.randomUUID();
+            migDb.update("INSERT INTO " + schemaRollbackD + ".categories(category_id, parent_id, code, name_vi, name_en, active) VALUES(?, NULL, 'homestay', 'Loại khác', 'Other', true)", unrelatedId);
+            String rbDSql = migrationSql.replace("catalog.", schemaRollbackD + ".");
+            assertThatThrownBy(() -> tx.executeWithoutResult(status -> migDb.execute(rbDSql)))
+                    .isInstanceOf(org.springframework.dao.DataAccessException.class)
+                    .hasMessageContaining("already held by unrelated category");
+            assertThat(migDb.queryForObject("SELECT count(*) FROM information_schema.columns WHERE table_schema=? AND table_name='places' AND column_name='price_unit'", Integer.class, schemaRollbackD)).isZero();
+            assertThat(migDb.queryForObject("SELECT count(*) FROM " + schemaRollbackD + ".categories", Integer.class)).isEqualTo(1);
+
+            // (e) Full DDL+DO migration rollback when >=2 rows match the same target code
+            UUID m1 = UUID.randomUUID(), m2 = UUID.randomUUID();
+            migDb.update("INSERT INTO " + schemaRollbackE + ".categories(category_id, parent_id, code, name_vi, name_en, active) VALUES(?, NULL, ?, 'Homestay', 'Homestay', true)", m1, "legacy-a-" + m1.toString().substring(0, 8));
+            migDb.update("INSERT INTO " + schemaRollbackE + ".categories(category_id, parent_id, code, name_vi, name_en, active) VALUES(?, NULL, ?, 'Homestay', 'Home Stay', true)", m2, "legacy-b-" + m2.toString().substring(0, 8));
+            String rbESql = migrationSql.replace("catalog.", schemaRollbackE + ".");
+            assertThatThrownBy(() -> tx.executeWithoutResult(status -> migDb.execute(rbESql)))
+                    .isInstanceOf(org.springframework.dao.DataAccessException.class)
+                    .hasMessageContaining("2 rows match target code");
+            assertThat(migDb.queryForObject("SELECT count(*) FROM information_schema.columns WHERE table_schema=? AND table_name='places' AND column_name='price_unit'", Integer.class, schemaRollbackE)).isZero();
+            assertThat(migDb.queryForObject("SELECT count(*) FROM " + schemaRollbackE + ".categories", Integer.class)).isEqualTo(2);
+        } finally {
+            for (String schema : List.of(schemaOk, schemaRollbackD, schemaRollbackE)) {
+                migDb.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+            }
+        }
+    }
 }
