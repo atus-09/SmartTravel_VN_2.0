@@ -30,7 +30,8 @@ import vn.smarttravel.intelligence.shared.http.RecommendationDeadline;
 public class RankingServingService {
 
     private static final Set<String> ALLOWED_REQUEST_FIELDS = Set.of(
-            "topN", "currency", "budget_basis", "destination_id", "geographic_unit_id",
+            "topN", "currency", "budget_basis", "price_unit", "price_match", "free_only",
+            "destination_id", "geographic_unit_id",
             "expanded_geo_unit_ids", "category_ids", "hard_tags", "soft_preferences",
             "budget", "min_budget", "max_budget", "min_rating", "space_type",
             "latitude", "longitude", "radius_m", "origin", "max_distance_km",
@@ -397,11 +398,22 @@ public class RankingServingService {
         String currency = input.hasNonNull("currency") ? input.path("currency").asText("") : "VND";
         require("VND".equalsIgnoreCase(currency), "UNSUPPORTED_CURRENCY");
 
-        BudgetBasis basis = BudgetBasis.PER_PERSON;
+        BudgetBasis basis = null;
         if (input.hasNonNull("budget_basis")) {
             try { basis = BudgetBasis.valueOf(input.path("budget_basis").asText().trim().toUpperCase(Locale.ROOT)); }
             catch (Exception e) { throw bad("INVALID_BUDGET_BASIS"); }
         }
+        PriceUnit priceUnit = null;
+        if (input.hasNonNull("price_unit") && !input.path("price_unit").asText().isBlank()) {
+            try { priceUnit = PriceUnit.valueOf(input.path("price_unit").asText().trim().toUpperCase(Locale.ROOT)); }
+            catch (Exception e) { throw bad("INVALID_PRICE_UNIT"); }
+        }
+        PriceMatchMode priceMatch = PriceMatchMode.LEGACY;
+        if (input.hasNonNull("price_match") && !input.path("price_match").asText().isBlank()) {
+            try { priceMatch = PriceMatchMode.valueOf(input.path("price_match").asText().trim().toUpperCase(Locale.ROOT)); }
+            catch (Exception e) { throw bad("INVALID_PRICE_MATCH"); }
+        }
+        boolean freeOnly = input.path("free_only").asBoolean(false);
 
         UUID destinationId = parseOptionalUuid(input.path("destination_id")).orElse(null);
         UUID geoId = parseOptionalUuid(input.path("geographic_unit_id")).orElse(null);
@@ -553,7 +565,8 @@ public class RankingServingService {
                 minBudget, maxBudget, minRating, space,
                 originLat, originLon, maxDistanceKm,
                 visitSlot, visitDay, visitStartMin, visitEndMin, tz,
-                excludeClosed, includeUnknownPrice, null, Instant.now()
+                excludeClosed, includeUnknownPrice, null, Instant.now(),
+                priceUnit, priceMatch, freeOnly
         );
     }
 
@@ -576,10 +589,36 @@ public class RankingServingService {
         facts.put("category_ids", p.categoryIds());
         facts.put("geographic_unit_id", p.geographicUnitId());
         facts.put("destination_ids", p.destinationIds());
-        facts.put("price_min", p.priceMin());
-        facts.put("price_max", p.priceMax());
-        facts.put("currency", p.currency());
-        facts.put("price_basis", p.priceBasis() != null ? p.priceBasis().name() : "PER_PERSON");
+        if (p.hasPricingProjection()) {
+            PricingEntry primary = p.pricingEntries().stream()
+                    .filter(PricingEntry::isPrimary)
+                    .findFirst()
+                    .orElse(p.pricingEntries().isEmpty() ? null : p.pricingEntries().getFirst());
+            if (primary != null) {
+                facts.put("price_min", primary.priceMin());
+                facts.put("price_max", primary.priceMax());
+                facts.put("currency", primary.currency());
+                facts.put("price_unit", primary.priceUnit() != null ? primary.priceUnit().name() : null);
+                facts.put("price_status", primary.priceStatus().name());
+                facts.put("price_source_url", primary.sourceUrl());
+                facts.put("price_verified_at", primary.verifiedAt() != null ? primary.verifiedAt().toString() : null);
+                facts.put("price_basis", primary.priceUnit() != null ? primary.priceUnit().name() : null);
+            } else {
+                facts.put("price_min", null);
+                facts.put("price_max", null);
+                facts.put("currency", p.currency());
+                facts.put("price_unit", null);
+                facts.put("price_status", PriceStatus.UNKNOWN.name());
+                facts.put("price_basis", null);
+            }
+        } else {
+            facts.put("price_min", p.priceMin());
+            facts.put("price_max", p.priceMax());
+            facts.put("currency", p.currency());
+            facts.put("price_unit", p.priceBasis() != null ? p.priceBasis().name() : null);
+            facts.put("price_status", PriceStatus.UNKNOWN.name());
+            facts.put("price_basis", p.priceBasis() != null ? p.priceBasis().name() : null);
+        }
         facts.put("rating_avg", p.approvedRatingAvg());
         facts.put("rating_count", p.approvedRatingCount());
         facts.put("distance_km", rc.distanceKm() != null ? Math.round(rc.distanceKm() * 100.0) / 100.0 : null);

@@ -26,7 +26,7 @@ public class DeadLetterReplay {
                         || !(death.get("routing-keys") instanceof List<?> keys) || keys.isEmpty())
                     throw new IllegalArgumentException("DLQ event has no original routing metadata");
                 String routing=keys.getFirst().toString();
-                if(!Set.of("identity.preferences.changed.v1","identity.user.status-changed.v1","identity.user.deletion-requested.v1","catalog.place.upserted.v1","catalog.place.visibility-changed.v1","catalog.destination.changed.v1","catalog.category.changed.v1","community.rating-summary.changed.v1","community.review.changed.v1","community.favorite.changed.v1","trip.item.added.v1","ingestion.source-policy.changed.v1").contains(routing))
+                if(!Set.of("identity.preferences.changed.v1","identity.user.status-changed.v1","identity.user.deletion-requested.v1","catalog.place.upserted.v1","catalog.place.pricing.changed.v1","catalog.place.visibility-changed.v1","catalog.destination.changed.v1","catalog.category.changed.v1","community.rating-summary.changed.v1","community.review.changed.v1","community.favorite.changed.v1","trip.item.added.v1","ingestion.source-policy.changed.v1").contains(routing))
                     throw new IllegalArgumentException("DLQ original routing key is unsupported");
                 String id=delivery.getProps().getMessageId();
                 tx.executeWithoutResult(status -> repository.auditReplay(id==null?"unidentified":id));

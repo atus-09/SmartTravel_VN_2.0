@@ -36,7 +36,7 @@ public class ProjectionRepository {
         public boolean consume(JsonNode event) {
         require(event.path("schema_version").asInt()==1,"UNSUPPORTED_SCHEMA");
         UUID id=uuid(event,"event_id");String type=event.path("event_type").asText();JsonNode p=event.path("payload");
-        Set<String> supported=Set.of("identity.preferences.changed.v1","identity.user.status-changed.v1","identity.user.deletion-requested.v1","catalog.place.upserted.v1","catalog.place.visibility-changed.v1","catalog.destination.changed.v1","catalog.category.changed.v1","community.rating-summary.changed.v1","community.review.changed.v1","community.favorite.changed.v1","trip.item.added.v1","ingestion.source-policy.changed.v1");
+        Set<String> supported=Set.of("identity.preferences.changed.v1","identity.user.status-changed.v1","identity.user.deletion-requested.v1","catalog.place.upserted.v1","catalog.place.pricing.changed.v1","catalog.place.visibility-changed.v1","catalog.destination.changed.v1","catalog.category.changed.v1","community.rating-summary.changed.v1","community.review.changed.v1","community.favorite.changed.v1","trip.item.added.v1","ingestion.source-policy.changed.v1");
         require(supported.contains(type),"UNSUPPORTED_EVENT");
         long version=event.path("aggregate_version").asLong();require(version>0,"INVALID_VERSION");
         Instant occurred=time(event,"occurred_at");
@@ -50,6 +50,7 @@ public class ProjectionRepository {
                 if(stream("user-status",user,version,p) && !Set.of("ACTIVE","ENABLED").contains(p.path("status").asText())) purge(user,false);
             }
             case "catalog.place.upserted.v1" -> place(p,version,occurred);
+            case "catalog.place.pricing.changed.v1" -> placePricing(p,version,occurred);
             case "catalog.place.visibility-changed.v1" -> visibility(p,version);
             case "community.rating-summary.changed.v1" -> rating(p,version,occurred);
             case "ingestion.source-policy.changed.v1" -> policy(p,version);
@@ -94,6 +95,37 @@ public class ProjectionRepository {
             switch(source){case "catalog" -> place(p,version,asOf,true);case "rating" -> rating(p,version,asOf);case "preferences" -> preferences(p,version,p.hasNonNull("as_of")?time(p,"as_of"):asOf);case "policy" -> policy(p,version);default -> throw new IllegalArgumentException("Unknown projection source");}
         }
         audit(actor,"projection",source,"REBUILD",Map.of("count",snapshot.path("items").size(),"watermark",snapshot.path("watermark")));return snapshot.path("items").size();
+    }
+    private void placePricing(JsonNode p,long version,Instant at) {
+        UUID placeId=uuid(p,"place_id");
+        long pricingVersion=p.path("pricing_version").asLong();
+        require(pricingVersion>0 && pricingVersion==version,"INVALID_PRICING_VERSION");
+        String currency=p.path("currency").asText("VND");
+        require("VND".equals(currency),"INVALID_CURRENCY");
+        JsonNode items=p.path("items");
+        require(items.isArray() && items.size()<=100,"INVALID_PRICING_ITEMS");
+        db.queryForObject("select pg_advisory_xact_lock(hashtextextended(?,0))",Object.class,"place:"+placeId);
+        int updated=db.update("insert into intelligence.place_pricing_versions(place_id,pricing_version,currency,synced_at) values(?,?,?,?) on conflict(place_id) do update set pricing_version=excluded.pricing_version,currency=excluded.currency,synced_at=excluded.synced_at where intelligence.place_pricing_versions.pricing_version<excluded.pricing_version",placeId,pricingVersion,currency,Timestamp.from(at));
+        if(updated==0)return;
+        db.update("delete from intelligence.place_pricing_entries where place_id=?",placeId);
+        Set<String> validUnits=Set.of("PER_ITEM","PER_PERSON","PER_TICKET","PER_VISIT","PER_NIGHT");
+        Set<String> validStatuses=Set.of("VERIFIED","FREE");
+        for(JsonNode item:items) {
+            UUID offeringId=item.hasNonNull("offering_id")?UUID.fromString(item.path("offering_id").asText()):null;
+            boolean isPrimary=item.path("is_primary").asBoolean(false);
+            java.math.BigDecimal priceMin=item.hasNonNull("price_min")?item.path("price_min").decimalValue():null;
+            java.math.BigDecimal priceMax=item.hasNonNull("price_max")?item.path("price_max").decimalValue():null;
+            if(priceMin!=null)require(priceMin.signum()>=0,"INVALID_PRICE");
+            if(priceMax!=null)require(priceMax.signum()>=0,"INVALID_PRICE");
+            if(priceMin!=null && priceMax!=null)require(priceMin.compareTo(priceMax)<=0,"INVALID_PRICE_RANGE");
+            String priceUnit=item.hasNonNull("price_unit")?item.path("price_unit").asText():null;
+            if(priceUnit!=null)require(validUnits.contains(priceUnit),"INVALID_PRICE_UNIT");
+            String priceStatus=item.path("price_status").asText("");
+            require(validStatuses.contains(priceStatus),"INVALID_PRICE_STATUS");
+            String sourceUrl=item.hasNonNull("source_url")?item.path("source_url").asText():null;
+            Timestamp verifiedAt=item.hasNonNull("verified_at")?Timestamp.from(time(item,"verified_at")):null;
+            db.update("insert into intelligence.place_pricing_entries(entry_id,place_id,offering_id,is_primary,price_min,price_max,currency,price_unit,price_status,source_url,verified_at) values(?,?,?,?,?,?,?,?,?,?,?)",UUID.randomUUID(),placeId,offeringId,isPrimary,priceMin,priceMax,currency,priceUnit,priceStatus,sourceUrl,verifiedAt);
+        }
     }
     private void visibility(JsonNode p,long version) {
         UUID id=uuid(p,"place_id");if(!stream("catalog",id,version,p))return;

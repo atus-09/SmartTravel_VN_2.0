@@ -15,7 +15,7 @@ public class EventContracts {
         String identity=switch(type){
             case "identity.preferences.changed.v1","identity.user.status-changed.v1" -> "user_id";
             case "identity.user.deletion-requested.v1","domain.user-data-deleted.v1" -> "deletion_request_id";
-            case "catalog.place.upserted.v1","catalog.place.visibility-changed.v1","community.rating-summary.changed.v1" -> "place_id";
+            case "catalog.place.upserted.v1","catalog.place.pricing.changed.v1","catalog.place.visibility-changed.v1","community.rating-summary.changed.v1" -> "place_id";
             case "catalog.category.changed.v1" -> "category_id";
             case "catalog.destination.changed.v1" -> "destination_id";
             case "community.review.changed.v1" -> "review_id";
@@ -27,5 +27,6 @@ public class EventContracts {
         if(identity!=null)require(event.path("aggregate_id").asText().equals(payload.path(identity).asText()),"AGGREGATE_ID_MISMATCH");
         if(payload.has("version"))require(event.path("aggregate_version").asLong()==payload.path("version").asLong(),"AGGREGATE_VERSION_MISMATCH");
         if(type.equals("ingestion.source-policy.changed.v1"))require(event.path("aggregate_version").asLong()==payload.path("source_version").asLong(),"AGGREGATE_VERSION_MISMATCH");
+        if(type.equals("catalog.place.pricing.changed.v1"))require(event.path("aggregate_version").asLong()==payload.path("pricing_version").asLong(),"AGGREGATE_VERSION_MISMATCH");
     }
 }

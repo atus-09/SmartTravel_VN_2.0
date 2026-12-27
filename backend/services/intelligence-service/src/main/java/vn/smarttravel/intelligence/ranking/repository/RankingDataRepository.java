@@ -10,7 +10,10 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
 import vn.smarttravel.intelligence.models.artifacts.ArtifactStore;
+import vn.smarttravel.intelligence.projections.service.PricingProjectionChangedEvent;
 import vn.smarttravel.intelligence.projections.service.ProjectionService;
 import vn.smarttravel.intelligence.ranking.domain.ContentScorer;
 import vn.smarttravel.intelligence.ranking.domain.RankingModels.*;
@@ -54,6 +57,11 @@ public class RankingDataRepository {
         activeDeploymentCache = null;
         inactiveCategoriesCache = null;
         publishedPlacesCache.clear();
+    }
+
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    public void onPricingProjectionChanged(PricingProjectionChangedEvent event) {
+        invalidateCaches();
     }
 
     public record ActiveDeployment(
@@ -349,6 +357,30 @@ public class RankingDataRepository {
                 return cached.value();
             }
         }
+        Set<UUID> pricingSyncedPlaces = new HashSet<>(db.query(
+                "SELECT place_id FROM intelligence.place_pricing_versions",
+                (rs, i) -> rs.getObject(1, UUID.class)
+        ));
+        Map<UUID, List<PricingEntry>> pricingEntriesByPlace = new HashMap<>();
+        db.query("""
+                SELECT place_id, offering_id, is_primary, price_min, price_max, currency,
+                       price_unit, price_status, source_url, verified_at
+                FROM intelligence.place_pricing_entries
+                ORDER BY place_id, is_primary DESC, offering_id NULLS FIRST
+                """, rs -> {
+            UUID pid = rs.getObject(1, UUID.class);
+            UUID offId = rs.getObject(2, UUID.class);
+            boolean isPrimary = rs.getBoolean(3);
+            Double pMin = rs.getBigDecimal(4) != null ? rs.getBigDecimal(4).doubleValue() : null;
+            Double pMax = rs.getBigDecimal(5) != null ? rs.getBigDecimal(5).doubleValue() : null;
+            String curr = rs.getString(6);
+            PriceUnit pUnit = parsePriceUnit(rs.getString(7));
+            PriceStatus pStatus = parsePriceStatus(rs.getString(8));
+            String srcUrl = rs.getString(9);
+            Instant verAt = rs.getTimestamp(10) != null ? rs.getTimestamp(10).toInstant() : null;
+            pricingEntriesByPlace.computeIfAbsent(pid, k -> new ArrayList<>())
+                    .add(new PricingEntry(offId, isPrimary, pMin, pMax, curr, pUnit, pStatus, srcUrl, verAt));
+        });
         List<PlaceSnapshot> result = new ArrayList<>();
         db.query("""
                 WITH recent AS (
@@ -396,7 +428,22 @@ public class RankingDataRepository {
             Instant asOf = rs.getTimestamp(6).toInstant();
             long popCnt = rs.getLong(7);
             boolean pipelineActive = rs.getBoolean(8);
-            result.add(toPlaceSnapshot(id, catVer, ratVer, status, f, asOf, popCnt, pipelineActive));
+            PlaceSnapshot base = toPlaceSnapshot(id, catVer, ratVer, status, f, asOf, popCnt, pipelineActive);
+            if (pricingSyncedPlaces.contains(id)) {
+                result.add(new PlaceSnapshot(
+                        base.placeId(), base.catalogVersion(), base.ratingVersion(), base.status(),
+                        base.name(), base.nameEn(), base.address(), base.description(),
+                        base.categoryIds(), base.geographicUnitId(), base.destinationIds(),
+                        base.structuredTags(), base.confirmedAbsentTags(),
+                        base.priceMin(), base.priceMax(), base.currency(), base.priceBasis(),
+                        base.latitude(), base.longitude(), base.approvedRatingCount(), base.approvedRatingSum(),
+                        base.uniquePopularityUsers30d(), base.popularityPipelineActive(),
+                        base.spaceType(), base.openingHours(), base.firstObservedAt(), base.asOf(), base.sourceId(),
+                        true, pricingEntriesByPlace.getOrDefault(id, List.of())
+                ));
+            } else {
+                result.add(base);
+            }
         }, popularityWindowDays);
         List<PlaceSnapshot> immutable = List.copyOf(result);
         if (cacheTtlNanos > 0) {
@@ -594,6 +641,16 @@ public class RankingDataRepository {
     private static BudgetBasis parseBasis(String raw) {
         if (raw == null || raw.isBlank()) return null;
         try { return BudgetBasis.valueOf(raw.trim().toUpperCase(Locale.ROOT)); } catch (Exception e) { return null; }
+    }
+
+    private static PriceUnit parsePriceUnit(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        try { return PriceUnit.valueOf(raw.trim().toUpperCase(Locale.ROOT)); } catch (Exception e) { return null; }
+    }
+
+    private static PriceStatus parsePriceStatus(String raw) {
+        if (raw == null || raw.isBlank()) return PriceStatus.UNKNOWN;
+        try { return PriceStatus.valueOf(raw.trim().toUpperCase(Locale.ROOT)); } catch (Exception e) { return PriceStatus.UNKNOWN; }
     }
 
     private static SpaceType parseSpace(JsonNode f) {
