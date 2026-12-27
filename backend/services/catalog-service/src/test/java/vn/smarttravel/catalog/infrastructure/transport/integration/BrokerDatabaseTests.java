@@ -106,4 +106,19 @@ class BrokerDatabaseTests {
             assertThatThrownBy(()->new ConfirmedPublisher(operator).publish("catalog.events","catalog.forged.v1","{}".getBytes(),id)).isInstanceOf(Exception.class);
         }finally{connection.destroy();}
     }
+
+    @Test void outboundPricingChangedEventPublishesValidSchema() throws Exception {
+        String type="catalog.place.pricing.changed.v1";
+        com.fasterxml.jackson.databind.node.ObjectNode e;
+        try(var source=getClass().getResourceAsStream("/event-fixtures/"+type+".json")){e=(com.fasterxml.jackson.databind.node.ObjectNode)json.readTree(source);}
+        UUID id=UUID.randomUUID();e.put("event_id",id.toString());e.put("occurred_at",Instant.now().toString());
+        contracts.validateOutbound(e);
+        prepareOutbox(id,e);
+        dispatcher.dispatch();
+        assertThat(isPublished(id)).isTrue();
+        Message captured=fixture.receive("catalog.p01.capture",5000);
+        assertThat(captured).isNotNull();
+        assertThat(captured.getMessageProperties().getReceivedRoutingKey()).isEqualTo(type);
+        contracts.validateOutbound(json.readTree(captured.getBody()));
+    }
 }

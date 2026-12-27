@@ -239,12 +239,42 @@
                               "null"
                             ],
                             "enum": [
-                              "PER_PERSON",
-                              "PER_NIGHT",
-                              "PER_VISIT",
                               "PER_ITEM",
+                              "PER_PERSON",
+                              "PER_TICKET",
+                              "PER_VISIT",
+                              "PER_NIGHT",
                               null
                             ]
+                          },
+                          "price_status": {
+                            "type": "string",
+                            "enum": [
+                              "UNKNOWN",
+                              "FREE",
+                              "VERIFIED"
+                            ]
+                          },
+                          "price_source_url": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "maxLength": 1024
+                          },
+                          "price_verified_at": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          },
+                          "price_source_note": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "maxLength": 1024
                           }
                         },
                         "required": [
@@ -1042,12 +1072,42 @@
                         "null"
                       ],
                       "enum": [
-                        "PER_PERSON",
-                        "PER_NIGHT",
-                        "PER_VISIT",
                         "PER_ITEM",
+                        "PER_PERSON",
+                        "PER_TICKET",
+                        "PER_VISIT",
+                        "PER_NIGHT",
                         null
                       ]
+                    },
+                    "price_status": {
+                      "type": "string",
+                      "enum": [
+                        "UNKNOWN",
+                        "FREE",
+                        "VERIFIED"
+                      ]
+                    },
+                    "price_source_url": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "maxLength": 1024
+                    },
+                    "price_verified_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "price_source_note": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "maxLength": 1024
                     }
                   },
                   "required": [
@@ -1686,6 +1746,13 @@
                     ],
                     "minimum": 0
                   },
+                  "price_min": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "minimum": 0
+                  },
                   "price_max": {
                     "type": [
                       "number",
@@ -1699,12 +1766,42 @@
                       "null"
                     ],
                     "enum": [
-                      "PER_PERSON",
-                      "PER_NIGHT",
-                      "PER_VISIT",
                       "PER_ITEM",
+                      "PER_PERSON",
+                      "PER_TICKET",
+                      "PER_VISIT",
+                      "PER_NIGHT",
                       null
                     ]
+                  },
+                  "price_status": {
+                    "type": "string",
+                    "enum": [
+                      "UNKNOWN",
+                      "FREE",
+                      "VERIFIED"
+                    ]
+                  },
+                  "price_source_url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 1024
+                  },
+                  "price_source_note": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 1024
+                  },
+                  "price_verified_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
                   },
                   "currency": {
                     "type": "string",
@@ -1979,12 +2076,42 @@
                         "null"
                       ],
                       "enum": [
-                        "PER_PERSON",
-                        "PER_NIGHT",
-                        "PER_VISIT",
                         "PER_ITEM",
+                        "PER_PERSON",
+                        "PER_TICKET",
+                        "PER_VISIT",
+                        "PER_NIGHT",
                         null
                       ]
+                    },
+                    "price_status": {
+                      "type": "string",
+                      "enum": [
+                        "UNKNOWN",
+                        "FREE",
+                        "VERIFIED"
+                      ]
+                    },
+                    "price_source_url": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "maxLength": 1024
+                    },
+                    "price_verified_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "price_source_note": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "maxLength": 1024
                     }
                   },
                   "required": [
@@ -2776,12 +2903,42 @@
                         "null"
                       ],
                       "enum": [
-                        "PER_PERSON",
-                        "PER_NIGHT",
-                        "PER_VISIT",
                         "PER_ITEM",
+                        "PER_PERSON",
+                        "PER_TICKET",
+                        "PER_VISIT",
+                        "PER_NIGHT",
                         null
                       ]
+                    },
+                    "price_status": {
+                      "type": "string",
+                      "enum": [
+                        "UNKNOWN",
+                        "FREE",
+                        "VERIFIED"
+                      ]
+                    },
+                    "price_source_url": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "maxLength": 1024
+                    },
+                    "price_verified_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "price_source_note": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "maxLength": 1024
                     }
                   },
                   "required": [
@@ -3420,6 +3577,13 @@
                     ],
                     "minimum": 0
                   },
+                  "price_min": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "minimum": 0
+                  },
                   "price_max": {
                     "type": [
                       "number",
@@ -3433,12 +3597,42 @@
                       "null"
                     ],
                     "enum": [
-                      "PER_PERSON",
-                      "PER_NIGHT",
-                      "PER_VISIT",
                       "PER_ITEM",
+                      "PER_PERSON",
+                      "PER_TICKET",
+                      "PER_VISIT",
+                      "PER_NIGHT",
                       null
                     ]
+                  },
+                  "price_status": {
+                    "type": "string",
+                    "enum": [
+                      "UNKNOWN",
+                      "FREE",
+                      "VERIFIED"
+                    ]
+                  },
+                  "price_source_url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 1024
+                  },
+                  "price_source_note": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 1024
+                  },
+                  "price_verified_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
                   },
                   "currency": {
                     "type": "string",
@@ -4165,6 +4359,49 @@
             }
           },
           {
+            "name": "priceUnit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PER_ITEM",
+                "PER_PERSON",
+                "PER_TICKET",
+                "PER_VISIT",
+                "PER_NIGHT"
+              ]
+            }
+          },
+          {
+            "name": "priceMatch",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "LEGACY",
+                "OVERLAP"
+              ]
+            }
+          },
+          {
+            "name": "includeUnknownPrice",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "freeOnly",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "minRating",
             "in": "query",
             "required": false,
@@ -4403,12 +4640,35 @@
                               "null"
                             ],
                             "enum": [
-                              "PER_PERSON",
-                              "PER_NIGHT",
-                              "PER_VISIT",
                               "PER_ITEM",
+                              "PER_PERSON",
+                              "PER_TICKET",
+                              "PER_VISIT",
+                              "PER_NIGHT",
                               null
                             ]
+                          },
+                          "price_status": {
+                            "type": "string",
+                            "enum": [
+                              "UNKNOWN",
+                              "FREE",
+                              "VERIFIED"
+                            ]
+                          },
+                          "price_source_url": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "maxLength": 1024
+                          },
+                          "price_verified_at": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
                           }
                         },
                         "required": [
@@ -5200,12 +5460,35 @@
                         "null"
                       ],
                       "enum": [
-                        "PER_PERSON",
-                        "PER_NIGHT",
-                        "PER_VISIT",
                         "PER_ITEM",
+                        "PER_PERSON",
+                        "PER_TICKET",
+                        "PER_VISIT",
+                        "PER_NIGHT",
                         null
                       ]
+                    },
+                    "price_status": {
+                      "type": "string",
+                      "enum": [
+                        "UNKNOWN",
+                        "FREE",
+                        "VERIFIED"
+                      ]
+                    },
+                    "price_source_url": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "maxLength": 1024
+                    },
+                    "price_verified_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
                     }
                   },
                   "required": [
@@ -5989,12 +6272,42 @@
                         "null"
                       ],
                       "enum": [
-                        "PER_PERSON",
-                        "PER_NIGHT",
-                        "PER_VISIT",
                         "PER_ITEM",
+                        "PER_PERSON",
+                        "PER_TICKET",
+                        "PER_VISIT",
+                        "PER_NIGHT",
                         null
                       ]
+                    },
+                    "price_status": {
+                      "type": "string",
+                      "enum": [
+                        "UNKNOWN",
+                        "FREE",
+                        "VERIFIED"
+                      ]
+                    },
+                    "price_source_url": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "maxLength": 1024
+                    },
+                    "price_verified_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "price_source_note": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "maxLength": 1024
                     }
                   },
                   "required": [
@@ -25517,6 +25830,59 @@
                             ],
                             "minimum": 0
                           },
+                          "price_min": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0
+                          },
+                          "price_max": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0
+                          },
+                          "price_unit": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "PER_ITEM",
+                              "PER_PERSON",
+                              "PER_TICKET",
+                              "PER_VISIT",
+                              "PER_NIGHT",
+                              null
+                            ]
+                          },
+                          "price_status": {
+                            "type": "string",
+                            "enum": [
+                              "UNKNOWN",
+                              "FREE",
+                              "VERIFIED"
+                            ]
+                          },
+                          "price_source_url": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "maxLength": 1024
+                          },
+                          "price_verified_at": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          },
+                          "is_primary": {
+                            "type": "boolean"
+                          },
                           "currency": {
                             "type": "string",
                             "enum": [
@@ -25526,6 +25892,22 @@
                           "version": {
                             "type": "integer",
                             "minimum": 1
+                          },
+                          "price_source_note": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "maxLength": 1024
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "DRAFT",
+                              "PUBLISHED",
+                              "HIDDEN",
+                              "ARCHIVED"
+                            ]
                           }
                         },
                         "required": [
@@ -26158,6 +26540,59 @@
                       ],
                       "minimum": 0
                     },
+                    "price_min": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "minimum": 0
+                    },
+                    "price_max": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "minimum": 0
+                    },
+                    "price_unit": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "PER_ITEM",
+                        "PER_PERSON",
+                        "PER_TICKET",
+                        "PER_VISIT",
+                        "PER_NIGHT",
+                        null
+                      ]
+                    },
+                    "price_status": {
+                      "type": "string",
+                      "enum": [
+                        "UNKNOWN",
+                        "FREE",
+                        "VERIFIED"
+                      ]
+                    },
+                    "price_source_url": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "maxLength": 1024
+                    },
+                    "price_verified_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "is_primary": {
+                      "type": "boolean"
+                    },
                     "currency": {
                       "type": "string",
                       "enum": [
@@ -26167,6 +26602,22 @@
                     "version": {
                       "type": "integer",
                       "minimum": 1
+                    },
+                    "price_source_note": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "maxLength": 1024
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "DRAFT",
+                        "PUBLISHED",
+                        "HIDDEN",
+                        "ARCHIVED"
+                      ]
                     }
                   },
                   "required": [
@@ -26733,8 +27184,71 @@
                     "maxLength": 1024
                   },
                   "price": {
-                    "type": "number",
+                    "type": [
+                      "number",
+                      "null"
+                    ],
                     "minimum": 0
+                  },
+                  "price_min": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "minimum": 0
+                  },
+                  "price_max": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "minimum": 0
+                  },
+                  "price_unit": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "PER_ITEM",
+                      "PER_PERSON",
+                      "PER_TICKET",
+                      "PER_VISIT",
+                      "PER_NIGHT",
+                      null
+                    ]
+                  },
+                  "price_status": {
+                    "type": "string",
+                    "enum": [
+                      "UNKNOWN",
+                      "FREE",
+                      "VERIFIED"
+                    ]
+                  },
+                  "price_source_url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 1024
+                  },
+                  "price_source_note": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 1024
+                  },
+                  "price_verified_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "is_primary": {
+                    "type": "boolean"
                   },
                   "currency": {
                     "type": "string",
@@ -26819,6 +27333,59 @@
                       ],
                       "minimum": 0
                     },
+                    "price_min": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "minimum": 0
+                    },
+                    "price_max": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "minimum": 0
+                    },
+                    "price_unit": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "PER_ITEM",
+                        "PER_PERSON",
+                        "PER_TICKET",
+                        "PER_VISIT",
+                        "PER_NIGHT",
+                        null
+                      ]
+                    },
+                    "price_status": {
+                      "type": "string",
+                      "enum": [
+                        "UNKNOWN",
+                        "FREE",
+                        "VERIFIED"
+                      ]
+                    },
+                    "price_source_url": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "maxLength": 1024
+                    },
+                    "price_verified_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "is_primary": {
+                      "type": "boolean"
+                    },
                     "currency": {
                       "type": "string",
                       "enum": [
@@ -26828,6 +27395,22 @@
                     "version": {
                       "type": "integer",
                       "minimum": 1
+                    },
+                    "price_source_note": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "maxLength": 1024
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "DRAFT",
+                        "PUBLISHED",
+                        "HIDDEN",
+                        "ARCHIVED"
+                      ]
                     }
                   },
                   "required": [
@@ -27454,6 +28037,59 @@
                       ],
                       "minimum": 0
                     },
+                    "price_min": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "minimum": 0
+                    },
+                    "price_max": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "minimum": 0
+                    },
+                    "price_unit": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "PER_ITEM",
+                        "PER_PERSON",
+                        "PER_TICKET",
+                        "PER_VISIT",
+                        "PER_NIGHT",
+                        null
+                      ]
+                    },
+                    "price_status": {
+                      "type": "string",
+                      "enum": [
+                        "UNKNOWN",
+                        "FREE",
+                        "VERIFIED"
+                      ]
+                    },
+                    "price_source_url": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "maxLength": 1024
+                    },
+                    "price_verified_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "is_primary": {
+                      "type": "boolean"
+                    },
                     "currency": {
                       "type": "string",
                       "enum": [
@@ -27463,6 +28099,22 @@
                     "version": {
                       "type": "integer",
                       "minimum": 1
+                    },
+                    "price_source_note": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "maxLength": 1024
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "DRAFT",
+                        "PUBLISHED",
+                        "HIDDEN",
+                        "ARCHIVED"
+                      ]
                     }
                   },
                   "required": [
@@ -28029,8 +28681,71 @@
                     "maxLength": 1024
                   },
                   "price": {
-                    "type": "number",
+                    "type": [
+                      "number",
+                      "null"
+                    ],
                     "minimum": 0
+                  },
+                  "price_min": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "minimum": 0
+                  },
+                  "price_max": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "minimum": 0
+                  },
+                  "price_unit": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "PER_ITEM",
+                      "PER_PERSON",
+                      "PER_TICKET",
+                      "PER_VISIT",
+                      "PER_NIGHT",
+                      null
+                    ]
+                  },
+                  "price_status": {
+                    "type": "string",
+                    "enum": [
+                      "UNKNOWN",
+                      "FREE",
+                      "VERIFIED"
+                    ]
+                  },
+                  "price_source_url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 1024
+                  },
+                  "price_source_note": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 1024
+                  },
+                  "price_verified_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "is_primary": {
+                    "type": "boolean"
                   },
                   "currency": {
                     "type": "string",
@@ -28055,7 +28770,7 @@
             }
           }
         },
-        "description": "Additive P03 revision: optional status controls publication. Existing PATCH fields and clients remain compatible; publication validates anchor visibility and event schedules."
+        "description": "Additive P03/Plan02 revision: optional status and nullable pricing fields (price/price_min/price_max, price_unit, price_status, source URL/note, verified_at, is_primary)."
       },
       "delete": {
         "operationId": "catalog_api_v1_admin_offerings_delete",
@@ -28713,6 +29428,59 @@
                               "null"
                             ],
                             "minimum": 0
+                          },
+                          "price_min": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0
+                          },
+                          "price_max": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0
+                          },
+                          "price_unit": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "PER_ITEM",
+                              "PER_PERSON",
+                              "PER_TICKET",
+                              "PER_VISIT",
+                              "PER_NIGHT",
+                              null
+                            ]
+                          },
+                          "price_status": {
+                            "type": "string",
+                            "enum": [
+                              "UNKNOWN",
+                              "FREE",
+                              "VERIFIED"
+                            ]
+                          },
+                          "price_source_url": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "maxLength": 1024
+                          },
+                          "price_verified_at": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          },
+                          "is_primary": {
+                            "type": "boolean"
                           },
                           "currency": {
                             "type": "string",
@@ -29377,6 +30145,59 @@
                               "null"
                             ],
                             "minimum": 0
+                          },
+                          "price_min": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0
+                          },
+                          "price_max": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0
+                          },
+                          "price_unit": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "PER_ITEM",
+                              "PER_PERSON",
+                              "PER_TICKET",
+                              "PER_VISIT",
+                              "PER_NIGHT",
+                              null
+                            ]
+                          },
+                          "price_status": {
+                            "type": "string",
+                            "enum": [
+                              "UNKNOWN",
+                              "FREE",
+                              "VERIFIED"
+                            ]
+                          },
+                          "price_source_url": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "maxLength": 1024
+                          },
+                          "price_verified_at": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          },
+                          "is_primary": {
+                            "type": "boolean"
                           },
                           "currency": {
                             "type": "string",
@@ -40931,12 +41752,35 @@
                               "null"
                             ],
                             "enum": [
-                              "PER_PERSON",
-                              "PER_NIGHT",
-                              "PER_VISIT",
                               "PER_ITEM",
+                              "PER_PERSON",
+                              "PER_TICKET",
+                              "PER_VISIT",
+                              "PER_NIGHT",
                               null
                             ]
+                          },
+                          "price_status": {
+                            "type": "string",
+                            "enum": [
+                              "UNKNOWN",
+                              "FREE",
+                              "VERIFIED"
+                            ]
+                          },
+                          "price_source_url": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "maxLength": 1024
+                          },
+                          "price_verified_at": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
                           }
                         },
                         "required": [
@@ -42393,12 +43237,42 @@
                               "null"
                             ],
                             "enum": [
-                              "PER_PERSON",
-                              "PER_NIGHT",
-                              "PER_VISIT",
                               "PER_ITEM",
+                              "PER_PERSON",
+                              "PER_TICKET",
+                              "PER_VISIT",
+                              "PER_NIGHT",
                               null
                             ]
+                          },
+                          "price_status": {
+                            "type": "string",
+                            "enum": [
+                              "UNKNOWN",
+                              "FREE",
+                              "VERIFIED"
+                            ]
+                          },
+                          "price_source_url": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "maxLength": 1024
+                          },
+                          "price_verified_at": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          },
+                          "price_source_note": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "maxLength": 1024
                           }
                         },
                         "required": [
@@ -43193,12 +44067,42 @@
                               "null"
                             ],
                             "enum": [
-                              "PER_PERSON",
-                              "PER_NIGHT",
-                              "PER_VISIT",
                               "PER_ITEM",
+                              "PER_PERSON",
+                              "PER_TICKET",
+                              "PER_VISIT",
+                              "PER_NIGHT",
                               null
                             ]
+                          },
+                          "price_status": {
+                            "type": "string",
+                            "enum": [
+                              "UNKNOWN",
+                              "FREE",
+                              "VERIFIED"
+                            ]
+                          },
+                          "price_source_url": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "maxLength": 1024
+                          },
+                          "price_verified_at": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          },
+                          "price_source_note": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "maxLength": 1024
                           }
                         },
                         "required": [

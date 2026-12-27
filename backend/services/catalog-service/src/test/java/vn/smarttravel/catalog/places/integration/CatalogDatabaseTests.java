@@ -684,4 +684,136 @@ class CatalogDatabaseTests {
                 Integer.class, destId.toString()
         )).isEqualTo(3);
     }
+
+    @Test void v14PricingOverlapPrimaryNullClearValidationAndLegacyContribution() {
+        var offerings = context.getBean(OfferingRepository.class);
+        var nowIso = "2026-12-28T00:00:00Z";
+        String uniquePrefix = "V14P" + UUID.randomUUID().toString().substring(0, 6);
+
+        // Helper creates PUBLISHED place with pricing fields
+        java.util.function.BiFunction<String, Map<String, Object>, UUID> makePlace = (label, extra) -> {
+            var body = input(uniquePrefix + " " + label);
+            body.putAll(extra);
+            var created = places.create(body, USER);
+            UUID pid = (UUID) created.get("place_id");
+            places.update(pid, 1L, Map.of("status", "PUBLISHED"), USER);
+            return pid;
+        };
+
+        // P3-01..P3-08 matrix for 100k..200k PER_ITEM
+        UUID pOverlap = makePlace.apply("overlap", Map.of("price_min", 50000, "price_max", 150000, "price_unit", "PER_ITEM", "price_status", "VERIFIED", "price_source_url", "https://example.invalid/m1", "price_source_note", "secret-note", "price_verified_at", nowIso));
+        UUID pTouch = makePlace.apply("touch", Map.of("price_min", 200000, "price_max", 300000, "price_unit", "PER_ITEM", "price_status", "VERIFIED", "price_source_url", "https://example.invalid/m2", "price_verified_at", nowIso));
+        UUID pAbove = makePlace.apply("above", Map.of("price_min", 250000, "price_max", 350000, "price_unit", "PER_ITEM", "price_status", "VERIFIED", "price_source_url", "https://example.invalid/m3", "price_verified_at", nowIso));
+        UUID pTicket = makePlace.apply("ticket", Map.of("price_min", 150000, "price_max", 150000, "price_unit", "PER_TICKET", "price_status", "VERIFIED", "price_source_url", "https://example.invalid/m4", "price_verified_at", nowIso));
+        UUID pSplit = makePlace.apply("split", Map.of());
+        offerings.create(Map.ofEntries(
+                Map.entry("place_id", pSplit.toString()), Map.entry("type", "SERVICE"), Map.entry("name", "Cheap"),
+                Map.entry("price_min", 50000), Map.entry("price_max", 50000), Map.entry("price_unit", "PER_ITEM"),
+                Map.entry("price_status", "VERIFIED"), Map.entry("price_source_url", "https://example.invalid/s1"),
+                Map.entry("price_verified_at", nowIso), Map.entry("status", "PUBLISHED"), Map.entry("currency", "VND")
+        ), USER);
+        offerings.create(Map.ofEntries(
+                Map.entry("place_id", pSplit.toString()), Map.entry("type", "SERVICE"), Map.entry("name", "Expensive"),
+                Map.entry("price_min", 250000), Map.entry("price_max", 250000), Map.entry("price_unit", "PER_ITEM"),
+                Map.entry("price_status", "VERIFIED"), Map.entry("price_source_url", "https://example.invalid/s2"),
+                Map.entry("price_verified_at", nowIso), Map.entry("status", "PUBLISHED"), Map.entry("currency", "VND")
+        ), USER);
+        // P3-06: UNKNOWN with residual number 150000
+        UUID pUnknown = makePlace.apply("unknown", Map.of("price_min", 150000, "price_status", "UNKNOWN"));
+        // P3-07: open upper & open lower
+        UUID pOpenHigh = makePlace.apply("openhigh", Map.of("price_min", 50000, "price_unit", "PER_ITEM", "price_status", "VERIFIED", "price_source_url", "https://example.invalid/o1", "price_verified_at", nowIso));
+        UUID pOpenLow = makePlace.apply("openlow", Map.of("price_max", 150000, "price_unit", "PER_ITEM", "price_status", "VERIFIED", "price_source_url", "https://example.invalid/o2", "price_verified_at", nowIso));
+        // P3-08: FREE (different unit PER_TICKET)
+        UUID pFree = makePlace.apply("free", Map.of("price_min", 0, "price_max", 0, "price_unit", "PER_TICKET", "price_status", "FREE", "price_source_url", "https://example.invalid/f1", "price_verified_at", nowIso));
+        // P3-03: EVENT offering priced 150k PER_ITEM must NOT match place price filter
+        UUID pEventOnly = makePlace.apply("eventonly", Map.of());
+        offerings.create(Map.ofEntries(
+                Map.entry("place_id", pEventOnly.toString()), Map.entry("type", "EVENT"), Map.entry("name", "Festival Ticket"),
+                Map.entry("price_min", 150000), Map.entry("price_max", 150000), Map.entry("price_unit", "PER_ITEM"),
+                Map.entry("price_status", "VERIFIED"), Map.entry("price_source_url", "https://example.invalid/ev"),
+                Map.entry("price_verified_at", nowIso), Map.entry("status", "PUBLISHED"), Map.entry("currency", "VND"),
+                Map.entry("schedules", List.of(Map.of("starts_at", "2027-02-01T08:00:00+07:00", "ends_at", "2027-02-01T18:00:00+07:00", "timezone", "Asia/Ho_Chi_Minh")))
+        ), USER);
+
+        var matched = places.search(Map.of("q", uniquePrefix, "minPrice", "100000", "maxPrice", "200000", "priceUnit", "PER_ITEM", "priceMatch", "OVERLAP", "limit", "50"));
+        var matchedIds = matched.stream().map(r -> (UUID) r.get("place_id")).toList();
+        assertThat(matchedIds).containsExactlyInAnyOrder(pOverlap, pTouch, pOpenHigh, pOpenLow);
+
+        var withUnknown = places.search(Map.of("q", uniquePrefix, "minPrice", "100000", "maxPrice", "200000", "priceUnit", "PER_ITEM", "priceMatch", "OVERLAP", "includeUnknownPrice", "true", "limit", "50"));
+        var withUnknownIds = withUnknown.stream().map(r -> (UUID) r.get("place_id")).toList();
+        assertThat(withUnknownIds).containsExactlyInAnyOrder(pOverlap, pTouch, pOpenHigh, pOpenLow, pUnknown, pEventOnly);
+
+        // FREE ignores priceUnit
+        var freeRes = places.search(Map.of("q", uniquePrefix, "freeOnly", "true", "priceUnit", "PER_ITEM", "priceMatch", "OVERLAP", "limit", "50"));
+        assertThat(freeRes.stream().map(r -> (UUID) r.get("place_id")).toList()).containsExactly(pFree);
+
+        // P3-12: public representation strips price_source_note; admin keeps it
+        var pub = vn.smarttravel.catalog.shared.web.Representations.place(places.place(pOverlap, true));
+        var adm = vn.smarttravel.catalog.shared.web.Representations.placeAdmin(places.place(pOverlap, false));
+        assertThat(pub).doesNotContainKey("price_source_note");
+        assertThat(pub.get("price_source_url")).isEqualTo("https://example.invalid/m1");
+        assertThat(adm.get("price_source_note")).isEqualTo("secret-note");
+
+        // P3-09: validation errors -> 400
+        assertThatThrownBy(() -> places.update(pOverlap, 2L, Map.of("price_min", -100), USER))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+        assertThatThrownBy(() -> places.update(pOverlap, 2L, Map.of("price_min", 250000, "price_max", 100000), USER))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+        assertThatThrownBy(() -> places.update(pOverlap, 2L, Map.of("price_unit", "PER_HOUR"), USER))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+        assertThatThrownBy(() -> places.update(pUnknown, 2L, Map.of("price_status", "FREE"), USER))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+
+        // P3-16 (X9): null clearing on place and offering
+        var clearedMax = new HashMap<String, Object>();
+        clearedMax.put("price_max", null);
+        var afterMaxNull = places.update(pOverlap, 2L, clearedMax, USER);
+        assertThat(afterMaxNull.get("price_min")).isNotNull();
+        assertThat(afterMaxNull.get("price_max")).isNull();
+        assertThat(afterMaxNull.get("price_status")).isEqualTo("VERIFIED");
+
+        var clearedAll = new HashMap<String, Object>();
+        clearedAll.put("price_min", null);
+        var afterAllNull = places.update(pOverlap, 3L, clearedAll, USER);
+        assertThat(afterAllNull.get("price_min")).isNull();
+        assertThat(afterAllNull.get("price_status")).isEqualTo("UNKNOWN");
+
+        // P3-11 (P3-3): is_primary offering syncs to place, emits 1 non-duplicate row, rejects EVENT as primary
+        assertThatThrownBy(() -> offerings.create(Map.of("place_id", pEventOnly.toString(), "type", "EVENT", "name", "Bad Primary", "is_primary", true, "status", "PUBLISHED", "currency", "VND",
+                "schedules", List.of(Map.of("starts_at", "2027-03-01T08:00:00+07:00", "ends_at", "2027-03-01T18:00:00+07:00", "timezone", "Asia/Ho_Chi_Minh"))), USER))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+        var primaryOffer = offerings.create(Map.ofEntries(
+                Map.entry("place_id", pOverlap.toString()), Map.entry("type", "SERVICE"), Map.entry("name", "Main Dish"),
+                Map.entry("price_min", 45000), Map.entry("price_max", 85000), Map.entry("price_unit", "PER_ITEM"),
+                Map.entry("price_status", "VERIFIED"), Map.entry("price_source_url", "https://example.invalid/main"),
+                Map.entry("price_verified_at", nowIso), Map.entry("is_primary", true),
+                Map.entry("status", "PUBLISHED"), Map.entry("currency", "VND")
+        ), USER);
+        UUID primId = (UUID) primaryOffer.get("offering_id");
+        assertThat(((Number) places.place(pOverlap, false).get("price_min")).intValue()).isEqualTo(45000);
+        assertThat(places.place(pOverlap, false).get("price_status")).isEqualTo("VERIFIED");
+
+        // Verify emitted event does NOT duplicate primary offering price and omits price_source_note
+        String latestEvt = db.queryForObject("SELECT payload::text FROM catalog.outbox_events WHERE event_type='catalog.place.pricing.changed.v1' AND aggregate_id=? ORDER BY aggregate_version DESC LIMIT 1", String.class, pOverlap.toString());
+        assertThat(latestEvt).doesNotContain("price_source_note");
+        try {
+            var node = new ObjectMapper().readTree(latestEvt);
+            assertThat(node.path("payload").path("items")).hasSize(1);
+            assertThat(node.path("payload").path("items").get(0).path("offering_id").asText()).isEqualTo(primId.toString());
+        } catch (Exception ex) {
+            throw new RuntimeException(ex);
+        }
+
+        // Clearing price_min & price_max on offering via null resets offering price_status to UNKNOWN
+        var clearOff = new HashMap<String, Object>();
+        clearOff.put("price_min", null);
+        clearOff.put("price_max", null);
+        var afterOffClear = offerings.update(primId, 1L, clearOff);
+        assertThat(afterOffClear.get("price_min")).isNull();
+        assertThat(afterOffClear.get("price_status")).isEqualTo("UNKNOWN");
+
+        // P3-13 (P3-4): legacy single price on create stays UNKNOWN
+        assertThat(pUnknown).isNotNull();
+        assertThat(places.place(pUnknown, false).get("price_status")).isEqualTo("UNKNOWN");
+    }
 }

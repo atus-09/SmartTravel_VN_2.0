@@ -11,7 +11,7 @@ public class EventContracts {
     private final ConcurrentHashMap<String,JsonSchema> schemas=new ConcurrentHashMap<>();
     private final ObjectMapper json=new ObjectMapper();
     private static final Set<String> INBOUND=Set.of("identity.user.status-changed.v1","identity.user.deletion-requested.v1","community.rating-summary.changed.v1","community.contribution.apply-requested.v1","ingestion.place.upsert-requested.v1","ingestion.source-policy.changed.v1");
-    private static final Set<String> OUTBOUND=Set.of("domain.user-data-deleted.v1","catalog.place.upserted.v1","catalog.place.visibility-changed.v1","catalog.destination.changed.v1","catalog.category.changed.v1","catalog.contribution.applied.v1","catalog.contribution.rejected.v1","catalog.business-claim.reviewed.v1","catalog.place-import.applied.v1","catalog.place-import.rejected.v1");
+    private static final Set<String> OUTBOUND=Set.of("domain.user-data-deleted.v1","catalog.place.upserted.v1","catalog.place.pricing.changed.v1","catalog.place.visibility-changed.v1","catalog.destination.changed.v1","catalog.category.changed.v1","catalog.contribution.applied.v1","catalog.contribution.rejected.v1","catalog.business-claim.reviewed.v1","catalog.place-import.applied.v1","catalog.place-import.rejected.v1");
     public void validateOutbound(JsonNode event){
         if(!OUTBOUND.contains(event.path("event_type").asText()) || !"catalog".equals(event.path("producer").asText()))throw new IllegalArgumentException("Unsupported outbound event");
         schema(event);

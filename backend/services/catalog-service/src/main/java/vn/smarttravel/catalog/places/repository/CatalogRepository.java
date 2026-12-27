@@ -164,8 +164,75 @@ public class CatalogRepository {
         if(filters.containsKey("categoryId")){sql.append(" AND EXISTS(SELECT 1 FROM catalog.place_categories c WHERE c.place_id=p.place_id AND c.category_id=?)");args.add(uuid(filters.get("categoryId")));}
         if(filters.containsKey("geographicUnitId")){sql.append(" AND p.geographic_unit_id IN (WITH RECURSIVE g AS (SELECT geographic_unit_id FROM catalog.geographic_units WHERE geographic_unit_id=? UNION ALL SELECT u.geographic_unit_id FROM catalog.geographic_units u JOIN g ON u.parent_id=g.geographic_unit_id) SELECT geographic_unit_id FROM g)");args.add(uuid(filters.get("geographicUnitId")));}
         if(filters.containsKey("destinationId")){sql.append(" AND p.geographic_unit_id IN (WITH RECURSIVE g AS (SELECT geographic_unit_id FROM catalog.destination_geo WHERE destination_id=? UNION ALL SELECT u.geographic_unit_id FROM catalog.geographic_units u JOIN g ON u.parent_id=g.geographic_unit_id) SELECT geographic_unit_id FROM g)");args.add(uuid(filters.get("destinationId")));}
-        for(String key:List.of("minPrice","maxPrice","minRating")) if(filters.containsKey(key)){sql.append(switch(key){case "minPrice"->" AND p.price_min>=?";case "maxPrice"->" AND p.price_max<=?";default->" AND r.rating_avg>=?";});var amount=new java.math.BigDecimal(filters.get(key));if(amount.signum()<0||key.equals("minRating")&&amount.compareTo(java.math.BigDecimal.valueOf(5))>0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid search bound");args.add(amount);}
-        if(filters.containsKey("minPrice")||filters.containsKey("maxPrice")){sql.append(" AND p.currency=?");args.add(filters.getOrDefault("currency","VND"));}
+        for(String key:List.of("minRating")) if(filters.containsKey(key)){sql.append(" AND r.rating_avg>=?");var amount=new java.math.BigDecimal(filters.get(key));if(amount.signum()<0||amount.compareTo(java.math.BigDecimal.valueOf(5))>0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid search bound");args.add(amount);}
+        boolean overlapMode = "OVERLAP".equalsIgnoreCase(filters.get("priceMatch"))
+                || "true".equalsIgnoreCase(filters.get("freeOnly"))
+                || filters.containsKey("priceUnit");
+        if (overlapMode) {
+            String currency = filters.getOrDefault("currency", "VND");
+            if (!"VND".equals(currency)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported currency");
+            String unit = filters.get("priceUnit");
+            if (unit != null && !unit.isBlank() && !VALID_PRICE_UNITS.contains(unit)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid priceUnit");
+            }
+            java.math.BigDecimal minPrice = filters.containsKey("minPrice") ? parsePriceAmount(filters.get("minPrice")) : null;
+            java.math.BigDecimal maxPrice = filters.containsKey("maxPrice") ? parsePriceAmount(filters.get("maxPrice")) : null;
+            if (minPrice != null && maxPrice != null && minPrice.compareTo(maxPrice) > 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid price range");
+            }
+            boolean freeOnly = "true".equalsIgnoreCase(filters.get("freeOnly"));
+            boolean includeUnknown = "true".equalsIgnoreCase(filters.get("includeUnknownPrice"));
+            if (freeOnly || minPrice != null || maxPrice != null || (unit != null && !unit.isBlank())) {
+                String matchExpr;
+                var matchArgs = new ArrayList<Object>();
+                String eligibleRows = "(SELECT p.price_unit, p.price_status, p.price_min, p.price_max FROM (SELECT 1) _ WHERE p.price_status IN ('VERIFIED','FREE') AND p.currency = ? AND NOT EXISTS (SELECT 1 FROM catalog.offerings po WHERE po.place_id = p.place_id AND po.is_primary = true AND po.status = 'PUBLISHED' AND po.item_type <> 'EVENT') UNION ALL SELECT o.price_unit, o.price_status, o.price_min, o.price_max FROM catalog.offerings o WHERE o.place_id = p.place_id AND o.status = 'PUBLISHED' AND o.item_type <> 'EVENT' AND o.price_status IN ('VERIFIED','FREE') AND o.currency = ?) pr";
+                if (freeOnly) {
+                    matchExpr = "EXISTS (SELECT 1 FROM " + eligibleRows + " WHERE pr.price_status = 'FREE')";
+                    matchArgs.add(currency);
+                    matchArgs.add(currency);
+                } else {
+                    var cond = new StringBuilder("EXISTS (SELECT 1 FROM " + eligibleRows + " WHERE 1=1");
+                    matchArgs.add(currency);
+                    matchArgs.add(currency);
+                    if (unit != null && !unit.isBlank()) {
+                        cond.append(" AND pr.price_unit = ?");
+                        matchArgs.add(unit);
+                    }
+                    cond.append(" AND ((pr.price_status = 'VERIFIED' AND (pr.price_min IS NOT NULL OR pr.price_max IS NOT NULL)");
+                    if (maxPrice != null) {
+                        cond.append(" AND (pr.price_min IS NULL OR pr.price_min <= ?)");
+                        matchArgs.add(maxPrice);
+                    }
+                    if (minPrice != null) {
+                        cond.append(" AND (pr.price_max IS NULL OR pr.price_max >= ?)");
+                        matchArgs.add(minPrice);
+                    }
+                    cond.append(") OR (pr.price_status = 'FREE'");
+                    if (maxPrice != null) {
+                        cond.append(" AND 0 <= ?");
+                        matchArgs.add(maxPrice);
+                    }
+                    if (minPrice != null) {
+                        cond.append(" AND 0 >= ?");
+                        matchArgs.add(minPrice);
+                    }
+                    cond.append(")))");
+                    matchExpr = cond.toString();
+                }
+                if (includeUnknown) {
+                    sql.append(" AND (").append(matchExpr).append(" OR NOT EXISTS (SELECT 1 FROM ").append(eligibleRows).append("))");
+                    args.addAll(matchArgs);
+                    args.add(currency);
+                    args.add(currency);
+                } else {
+                    sql.append(" AND ").append(matchExpr);
+                    args.addAll(matchArgs);
+                }
+            }
+        } else {
+            for(String key:List.of("minPrice","maxPrice")) if(filters.containsKey(key)){sql.append(key.equals("minPrice")?" AND p.price_min>=?":" AND p.price_max<=?");var amount=new java.math.BigDecimal(filters.get(key));if(amount.signum()<0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid search bound");args.add(amount);}
+            if(filters.containsKey("minPrice")||filters.containsKey("maxPrice")){sql.append(" AND p.currency=?");args.add(filters.getOrDefault("currency","VND"));}
+        }
         if(filters.containsKey("radiusM")) {double radius=Double.parseDouble(filters.get("radiusM"));double lat=Double.parseDouble(filters.get("lat"));double lon=Double.parseDouble(filters.get("lon"));if(!Double.isFinite(radius)||!Double.isFinite(lat)||!Double.isFinite(lon)||radius<=0||radius>100000||Math.abs(lat)>90||Math.abs(lon)>180) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid geo bounds");sql.append(" AND ST_DWithin(p.location,ST_SetSRID(ST_MakePoint(?,?),4326)::geography,?)");args.add(lon);args.add(lat);args.add(radius);}
         if(filters.containsKey("afterId")){sql.append(" AND p.place_id>?");args.add(uuid(filters.get("afterId")));}
         sql.append(" ORDER BY p.place_id LIMIT ?");args.add(limit+1);
@@ -176,10 +243,88 @@ public class CatalogRepository {
         input=aliases(input);
         UUID id=input.containsKey("place_id")?uuid(input.get("place_id")):UUID.randomUUID();
         input.putIfAbsent("address",Objects.toString(input.get("name_vi"),""));validate(input);
-        db.update("INSERT INTO catalog.places(place_id,geographic_unit_id,name_vi,name_en,address,description,location,price_min,price_max,price_unit,currency,created_by,search_document) VALUES(?,?,?,?,?,?,ST_SetSRID(ST_MakePoint(?,?),4326)::geography,?,?,?,?,?,catalog.place_search_document(?,?))",id,uuid(input.get("geographic_unit_id")),input.get("name_vi"),input.get("name_en"),input.get("address"),input.get("description"),input.get("lon"),input.get("lat"),input.get("price_min"),input.get("price_max"),input.get("price_unit"),input.getOrDefault("currency","VND"),actor,input.get("name_vi"),input.get("address"));
-        if(actor!=null){var precedence=new LinkedHashMap<String,Integer>();for(String field:input.keySet())precedence.put(field,4);db.update("UPDATE catalog.places SET field_precedence=?::jsonb WHERE place_id=?",encode(precedence),id);}related(id,input);snapshot(id,actor,"CREATE"); return place(id,false);
+        java.math.BigDecimal priceMin = parsePriceAmount(input.get("price_min"));
+        java.math.BigDecimal priceMax = parsePriceAmount(input.get("price_max"));
+        String priceUnit = normalizeNullableText(input.get("price_unit"));
+        String priceStatus = Objects.toString(input.getOrDefault("price_status", "UNKNOWN"), "UNKNOWN");
+        String currency = Objects.toString(input.getOrDefault("currency", "VND"), "VND");
+        String sourceUrl = normalizeNullableText(input.get("price_source_url"));
+        String sourceNote = normalizeNullableText(input.get("price_source_note"));
+        java.sql.Timestamp verifiedAt = parseVerifiedAt(input.get("price_verified_at"));
+        validatePricingState(priceMin, priceMax, priceUnit, priceStatus, currency, sourceUrl, sourceNote, verifiedAt);
+        db.update("INSERT INTO catalog.places(place_id,geographic_unit_id,name_vi,name_en,address,description,location,price_min,price_max,price_unit,price_status,price_source_url,price_source_note,price_verified_at,pricing_version,currency,created_by,search_document) VALUES(?,?,?,?,?,?,ST_SetSRID(ST_MakePoint(?,?),4326)::geography,?,?,?,?,?,?,?,1,?,?,catalog.place_search_document(?,?))",
+                id,uuid(input.get("geographic_unit_id")),input.get("name_vi"),input.get("name_en"),input.get("address"),input.get("description"),input.get("lon"),input.get("lat"),
+                priceMin,priceMax,priceUnit,priceStatus,sourceUrl,sourceNote,verifiedAt,currency,actor,input.get("name_vi"),input.get("address"));
+        if(actor!=null){var precedence=new LinkedHashMap<String,Integer>();for(String field:input.keySet())precedence.put(field,4);db.update("UPDATE catalog.places SET field_precedence=?::jsonb WHERE place_id=?",encode(precedence),id);}related(id,input);snapshot(id,actor,"CREATE");emitPlacePricingChanged(id); return place(id,false);
     }
-    private static final Set<String> VALID_PRICE_UNITS = Set.of("PER_PERSON", "PER_NIGHT", "PER_VISIT", "PER_ITEM");
+    public static final Set<String> VALID_PRICE_UNITS = Set.of("PER_ITEM", "PER_PERSON", "PER_TICKET", "PER_VISIT", "PER_NIGHT");
+    public static final Set<String> VALID_PRICE_STATUSES = Set.of("UNKNOWN", "FREE", "VERIFIED");
+    private static final Set<String> PRICING_FIELDS = Set.of("price_min", "price_max", "price_unit", "price_status", "price_source_url", "price_source_note", "price_verified_at", "currency");
+    public static String normalizeNullableText(Object value) {
+        if (value == null) return null;
+        String trimmed = value.toString().trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+    public static java.math.BigDecimal parsePriceAmount(Object value) {
+        if (value == null) return null;
+        String raw = value.toString().trim();
+        if (raw.isEmpty()) return null;
+        try {
+            var amount = new java.math.BigDecimal(raw);
+            if (amount.signum() < 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Negative price is not allowed");
+            return amount;
+        } catch (NumberFormatException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid price amount");
+        }
+    }
+    public static java.sql.Timestamp parseVerifiedAt(Object value) {
+        if (value == null) return null;
+        if (value instanceof java.sql.Timestamp ts) return ts;
+        if (value instanceof java.time.OffsetDateTime odt) return java.sql.Timestamp.from(odt.toInstant());
+        if (value instanceof Instant instant) return java.sql.Timestamp.from(instant);
+        String raw = value.toString().trim();
+        if (raw.isEmpty()) return null;
+        try {
+            return java.sql.Timestamp.from(java.time.OffsetDateTime.parse(raw).toInstant());
+        } catch (Exception ex) {
+            try { return java.sql.Timestamp.from(Instant.parse(raw)); }
+            catch (Exception ex2) { throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid price_verified_at timestamp"); }
+        }
+    }
+    public static void validatePricingState(
+            java.math.BigDecimal priceMin, java.math.BigDecimal priceMax,
+            String priceUnit, String priceStatus, String currency,
+            String sourceUrl, String sourceNote, java.sql.Timestamp verifiedAt) {
+        if (currency == null || !"VND".equals(currency)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported currency");
+        }
+        if (priceUnit != null && !VALID_PRICE_UNITS.contains(priceUnit)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid price_unit");
+        }
+        if (priceStatus == null || !VALID_PRICE_STATUSES.contains(priceStatus)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid price_status");
+        }
+        if (priceMin != null && priceMin.signum() < 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Negative price_min");
+        if (priceMax != null && priceMax.signum() < 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Negative price_max");
+        if (priceMin != null && priceMax != null && priceMin.compareTo(priceMax) > 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "price_min must be <= price_max");
+        }
+        if ("FREE".equals(priceStatus)) {
+            if ((priceMin != null && priceMin.signum() > 0) || (priceMax != null && priceMax.signum() > 0)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "FREE price must be 0 or null");
+            }
+            if ((sourceUrl == null && sourceNote == null) || verifiedAt == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "FREE price requires source and price_verified_at");
+            }
+        } else if ("VERIFIED".equals(priceStatus)) {
+            if (priceMin == null && priceMax == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "VERIFIED price requires price_min or price_max");
+            }
+            if ((sourceUrl == null && sourceNote == null) || verifiedAt == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "VERIFIED price requires source and price_verified_at");
+            }
+        }
+    }
     private void validatePriceUnit(Map<String,Object> input) {
         if (input.containsKey("price_unit") && input.get("price_unit") != null && !VALID_PRICE_UNITS.contains(input.get("price_unit").toString())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid price_unit");
@@ -200,22 +345,110 @@ public class CatalogRepository {
         var rows=db.queryForList("SELECT version FROM catalog.places WHERE place_id=? FOR UPDATE",id);
         if(rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Place unavailable");
         if(((Number)rows.getFirst().get("version")).longValue()!=version) throw new ResponseStatusException(HttpStatus.CONFLICT,"Version conflict");
-        var allowed=Set.of("name_vi","name_en","description","address","price_min","price_max","price_unit","currency","status","category_ids","tag_ids","amenity_ids","opening_hours","opening_exceptions","lat","lon","geographic_unit_id","media_keys","destination_ids");
+        var allowed=Set.of("name_vi","name_en","description","address","price_min","price_max","price_unit","price_status","price_source_url","price_source_note","price_verified_at","currency","status","category_ids","tag_ids","amenity_ids","opening_hours","opening_exceptions","lat","lon","geographic_unit_id","media_keys","destination_ids");
         if(input.isEmpty()||!allowed.containsAll(input.keySet())) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Unsupported place fields");
         validatePriceUnit(input);
         String precedence=db.queryForObject("SELECT field_precedence::text FROM catalog.places WHERE place_id=?",String.class,id);Map<String,Integer> ranks;try{@SuppressWarnings("unchecked") Map<String,Integer> stored=json.readValue(precedence,Map.class);ranks=stored;}catch(Exception error){throw new IllegalStateException(error);}
         var currentProtected=place(id,false);
         for(var field:input.entrySet())if(ranks.getOrDefault(field.getKey(),0)>priority&&!Objects.equals(json.valueToTree(field.getValue()),json.valueToTree(currentProtected.get(field.getKey()))))throw new ResponseStatusException(HttpStatus.CONFLICT,"PROTECTED_FIELD_CONFLICT");
         input.entrySet().removeIf(field->ranks.getOrDefault(field.getKey(),0)>priority);if(input.isEmpty())return currentProtected;for(String field:input.keySet())ranks.put(field,priority);
+        boolean pricingChanged = !Collections.disjoint(input.keySet(), PRICING_FIELDS);
+        if (pricingChanged) {
+            java.math.BigDecimal mergedMin = input.containsKey("price_min") ? parsePriceAmount(input.get("price_min")) : parsePriceAmount(currentProtected.get("price_min"));
+            java.math.BigDecimal mergedMax = input.containsKey("price_max") ? parsePriceAmount(input.get("price_max")) : parsePriceAmount(currentProtected.get("price_max"));
+            String mergedUnit = input.containsKey("price_unit") ? normalizeNullableText(input.get("price_unit")) : normalizeNullableText(currentProtected.get("price_unit"));
+            String mergedUrl = input.containsKey("price_source_url") ? normalizeNullableText(input.get("price_source_url")) : normalizeNullableText(currentProtected.get("price_source_url"));
+            String mergedNote = input.containsKey("price_source_note") ? normalizeNullableText(input.get("price_source_note")) : normalizeNullableText(currentProtected.get("price_source_note"));
+            java.sql.Timestamp mergedVerifiedAt = input.containsKey("price_verified_at") ? parseVerifiedAt(input.get("price_verified_at")) : parseVerifiedAt(currentProtected.get("price_verified_at"));
+            String mergedCurrency = input.containsKey("currency") ? Objects.toString(input.get("currency"), null) : Objects.toString(currentProtected.get("currency"), "VND");
+            String mergedStatus = input.containsKey("price_status") ? Objects.toString(input.get("price_status"), null) : Objects.toString(currentProtected.get("price_status"), "UNKNOWN");
+            if (mergedMin == null && mergedMax == null && !input.containsKey("price_status")) {
+                mergedStatus = "UNKNOWN";
+                input.put("price_status", "UNKNOWN");
+            }
+            validatePricingState(mergedMin, mergedMax, mergedUnit, mergedStatus, mergedCurrency, mergedUrl, mergedNote, mergedVerifiedAt);
+            if (input.containsKey("price_min")) input.put("price_min", mergedMin);
+            if (input.containsKey("price_max")) input.put("price_max", mergedMax);
+            if (input.containsKey("price_unit")) input.put("price_unit", mergedUnit);
+            if (input.containsKey("price_source_url")) input.put("price_source_url", mergedUrl);
+            if (input.containsKey("price_source_note")) input.put("price_source_note", mergedNote);
+            if (input.containsKey("price_verified_at")) input.put("price_verified_at", mergedVerifiedAt);
+        }
         var assignments=new ArrayList<String>();var args=new ArrayList<Object>();
         for(var field:input.entrySet()){if(field.getKey().endsWith("_ids")||field.getKey().startsWith("opening_")||field.getKey().equals("lat")||field.getKey().equals("lon")||field.getKey().equals("media_keys"))continue;assignments.add(field.getKey()+"=?");args.add(field.getKey().equals("geographic_unit_id")?uuid(field.getValue()):field.getValue());}
-        if(input.containsKey("lat")||input.containsKey("lon")){var current=place(id,false);double lat=((Number)input.getOrDefault("lat",current.get("lat"))).doubleValue(),lon=((Number)input.getOrDefault("lon",current.get("lon"))).doubleValue();if(!Double.isFinite(lat)||!Double.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid coordinates");assignments.add("location=ST_SetSRID(ST_MakePoint(?,?),4326)::geography");args.add(lon);args.add(lat);}assignments.add("version=version+1");assignments.add("updated_at=now()");assignments.add("archived_at=CASE WHEN "+(input.containsKey("status")?"?":"status")+"='ARCHIVED' THEN coalesce(archived_at,now()) ELSE NULL END");if(input.containsKey("status"))args.add(input.get("status"));args.add(id);
+        if(input.containsKey("lat")||input.containsKey("lon")){var current=place(id,false);double lat=((Number)input.getOrDefault("lat",current.get("lat"))).doubleValue(),lon=((Number)input.getOrDefault("lon",current.get("lon"))).doubleValue();if(!Double.isFinite(lat)||!Double.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid coordinates");assignments.add("location=ST_SetSRID(ST_MakePoint(?,?),4326)::geography");args.add(lon);args.add(lat);}
+        assignments.add("version=version+1");
+        if (pricingChanged) assignments.add("pricing_version=pricing_version+1");
+        assignments.add("updated_at=now()");assignments.add("archived_at=CASE WHEN "+(input.containsKey("status")?"?":"status")+"='ARCHIVED' THEN coalesce(archived_at,now()) ELSE NULL END");if(input.containsKey("status"))args.add(input.get("status"));args.add(id);
         db.update("UPDATE catalog.places SET "+String.join(",",assignments)+" WHERE place_id=?",args.toArray());
         if(input.containsKey("name_vi")||input.containsKey("address")) db.update("UPDATE catalog.places SET search_document=catalog.place_search_document(name_vi,address) WHERE place_id=?",id);
         db.update("UPDATE catalog.places SET field_precedence=?::jsonb WHERE place_id=?",encode(ranks),id);
-        related(id,input);snapshot(id,actor,"UPDATE");if(input.containsKey("status")) emit("catalog.place.visibility-changed.v1",id,version+1,Map.of("place_id",id,"status",input.get("status"),"version",version+1));return place(id,false);
+        related(id,input);snapshot(id,actor,"UPDATE");if(input.containsKey("status")) emit("catalog.place.visibility-changed.v1",id,version+1,Map.of("place_id",id,"status",input.get("status"),"version",version+1));
+        if (pricingChanged) emitPlacePricingChanged(id);
+        return place(id,false);
     }
-    public Map<String,Object> aliases(Map<String,Object> input){var result=new LinkedHashMap<>(input);if(result.containsKey("price"))result.put("price_min",result.remove("price"));for(var pair:Map.of("name","name_vi","latitude","lat","longitude","lon").entrySet())if(result.containsKey(pair.getKey())){result.put(pair.getValue(),result.remove(pair.getKey()));}for(String field:List.of("price_min","price_max"))if(result.get(field) instanceof String value)result.put(field,new java.math.BigDecimal(value));return result;}
+    public Map<String,Object> aliases(Map<String,Object> input){var result=new LinkedHashMap<>(input);if(result.containsKey("price")){Object priceVal=result.remove("price");result.putIfAbsent("price_min",priceVal);}for(var pair:Map.of("name","name_vi","latitude","lat","longitude","lon").entrySet())if(result.containsKey(pair.getKey())){result.put(pair.getValue(),result.remove(pair.getKey()));}for(String field:List.of("price_min","price_max"))if(result.get(field) instanceof String value&&!value.isBlank())result.put(field,new java.math.BigDecimal(value));return result;}
+    @Transactional
+    public void syncPrimaryOfferingPricing(UUID placeId, Map<String,Object> primaryOffering) {
+        if (primaryOffering != null && Boolean.TRUE.equals(primaryOffering.get("is_primary"))) {
+            db.update("UPDATE catalog.places SET price_min=?, price_max=?, price_unit=?, price_status=?, price_source_url=?, price_source_note=?, price_verified_at=?, pricing_version=pricing_version+1, updated_at=now() WHERE place_id=?",
+                    primaryOffering.get("price_min"), primaryOffering.get("price_max"), primaryOffering.get("price_unit"),
+                    Objects.toString(primaryOffering.get("price_status"), "UNKNOWN"),
+                    primaryOffering.get("price_source_url"), primaryOffering.get("price_source_note"),
+                    primaryOffering.get("price_verified_at"), placeId);
+        } else {
+            db.update("UPDATE catalog.places SET pricing_version=pricing_version+1, updated_at=now() WHERE place_id=?", placeId);
+        }
+        emitPlacePricingChanged(placeId);
+    }
+    public void emitPlacePricingChanged(UUID placeId) {
+        var placeRows = db.queryForList("SELECT place_id, pricing_version, currency, price_min, price_max, price_unit, price_status, price_source_url, price_verified_at FROM catalog.places WHERE place_id=?", placeId);
+        if (placeRows.isEmpty()) return;
+        var p = placeRows.getFirst();
+        long pricingVersion = ((Number) p.get("pricing_version")).longValue();
+        String currency = Objects.toString(p.get("currency"), "VND");
+        var offers = db.queryForList("SELECT offering_id, is_primary, price_min, price_max, price_unit, price_status, price_source_url, price_verified_at FROM catalog.offerings WHERE place_id=? AND status='PUBLISHED' AND item_type<>'EVENT' AND price_status IN ('VERIFIED','FREE') AND currency=? ORDER BY is_primary DESC, offering_id", placeId, currency);
+        boolean hasPrimaryOffering = offers.stream().anyMatch(o -> Boolean.TRUE.equals(o.get("is_primary")));
+        var items = new ArrayList<Map<String,Object>>();
+        for (var o : offers) {
+            var item = new LinkedHashMap<String,Object>();
+            item.put("offering_id", o.get("offering_id"));
+            item.put("is_primary", Boolean.TRUE.equals(o.get("is_primary")));
+            item.put("price_min", o.get("price_min"));
+            item.put("price_max", o.get("price_max"));
+            item.put("price_unit", o.get("price_unit"));
+            item.put("price_status", o.get("price_status"));
+            item.put("source_url", o.get("price_source_url"));
+            item.put("verified_at", formatIso(o.get("price_verified_at")));
+            items.add(item);
+        }
+        String placeStatus = Objects.toString(p.get("price_status"), "UNKNOWN");
+        if (!hasPrimaryOffering && ("VERIFIED".equals(placeStatus) || "FREE".equals(placeStatus))
+                && ("FREE".equals(placeStatus) || p.get("price_min") != null || p.get("price_max") != null)) {
+            var item = new LinkedHashMap<String,Object>();
+            item.put("offering_id", null);
+            item.put("is_primary", true);
+            item.put("price_min", p.get("price_min"));
+            item.put("price_max", p.get("price_max"));
+            item.put("price_unit", p.get("price_unit"));
+            item.put("price_status", placeStatus);
+            item.put("source_url", p.get("price_source_url"));
+            item.put("verified_at", formatIso(p.get("price_verified_at")));
+            items.add(item);
+        }
+        var payload = new LinkedHashMap<String,Object>();
+        payload.put("place_id", placeId);
+        payload.put("pricing_version", pricingVersion);
+        payload.put("currency", currency);
+        payload.put("items", items);
+        emit("catalog.place.pricing.changed.v1", placeId, pricingVersion, payload);
+    }
+    private static String formatIso(Object value) {
+        if (value == null) return null;
+        if (value instanceof java.sql.Timestamp ts) return ts.toInstant().toString();
+        if (value instanceof java.time.OffsetDateTime odt) return odt.toInstant().toString();
+        return value.toString();
+    }
     private void related(UUID id,Map<String,Object> input){
         if(input.containsKey("geographic_unit_id")&&db.queryForObject("SELECT count(*) FROM catalog.geographic_units WHERE geographic_unit_id=? AND status='ACTIVE' AND valid_from<=current_date AND (valid_to IS NULL OR valid_to>=current_date)",Integer.class,uuid(input.get("geographic_unit_id")))!=1)throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,"Active effective geographic unit required");
         if(input.containsKey("destination_ids")){var desired=new HashSet<>((List<?>)input.get("destination_ids"));var actual=((List<?>)place(id,false).get("destination_ids")).stream().map(Object::toString).collect(java.util.stream.Collectors.toSet());if(!actual.containsAll(desired.stream().map(Object::toString).toList()))throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,"Destination geographic scope mismatch");}
