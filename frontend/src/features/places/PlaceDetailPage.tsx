@@ -23,6 +23,11 @@ import { hydratePlaceWithOpenData, loadOpenDataPlaces } from './osmCatalog';
 import { useAppPreferences } from '../../app/providers/AppPreferences';
 import { normalizeImageForUpload } from '../../shared/media/normalizeImageForUpload';
 import { formatPlacePriceDisplay, isNonEventOffering } from '../../shared/pricing/priceOverlap';
+import {
+  buildGoogleMapsPlaceUrl,
+  extractPrimaryMediaAttribution,
+  formatOpeningHoursDisplay,
+} from '../../shared/places/openingHours';
 
 export interface PlaceDetailPageProps {
   place: Resource;
@@ -153,10 +158,13 @@ export function PlaceDetailPage({ place, travel, onBack, onAddToTrip, busy = fal
       : hydratedPlace.name_vi ?? hydratedPlace.name ?? hydratedPlace.title ?? 'Chi tiết địa điểm',
   );
   const address = String(hydratedPlace.address ?? text('Chưa có địa chỉ', 'Address unavailable'));
-  const openingHours =
-    typeof hydratedPlace.opening_hours === 'string' && hydratedPlace.opening_hours.trim()
-      ? hydratedPlace.opening_hours.trim()
-      : '';
+  const openingHoursLines = formatOpeningHoursDisplay(hydratedPlace.opening_hours, locale);
+  const mediaAttribution = extractPrimaryMediaAttribution(hydratedPlace);
+  const googleMapsUrl = buildGoogleMapsPlaceUrl(
+    hydratedPlace.latitude,
+    hydratedPlace.longitude,
+    typeof hydratedPlace.address === 'string' ? hydratedPlace.address : name,
+  );
   const rawRating = hydratedPlace.rating_avg ?? hydratedPlace.rating;
   const rating = rawRating == null || !Number.isFinite(Number(rawRating)) ? null : Number(rawRating);
   const reviewCount = Number(hydratedPlace.review_count ?? 0);
@@ -556,12 +564,24 @@ export function PlaceDetailPage({ place, travel, onBack, onAddToTrip, busy = fal
               onError={() => setImageIndex(index => index + 1)}
             />
           </div>
-          {((typeof hydratedPlace.image_author === 'string' && hydratedPlace.image_author) ||
-            (typeof hydratedPlace.image_license === 'string' && hydratedPlace.image_license)) && (
-            <figcaption className="text-[12px] text-[var(--color-text-secondary)]">
-              {text('Nguồn ảnh:', 'Photo:')} Wikimedia Commons
-              {typeof hydratedPlace.image_author === 'string' && hydratedPlace.image_author ? ` · ${hydratedPlace.image_author}` : ''}
-              {typeof hydratedPlace.image_license === 'string' && hydratedPlace.image_license ? ` (${hydratedPlace.image_license})` : ''}
+          {mediaAttribution && (
+            <figcaption data-testid="place-photo-attribution" className="text-[12px] text-[var(--color-text-secondary)]">
+              {text('Nguồn ảnh:', 'Photo:')}
+              {mediaAttribution.author ? ` ${mediaAttribution.author}` : ''}
+              {mediaAttribution.license ? ` (${mediaAttribution.license})` : ''}
+              {mediaAttribution.sourcePageUrl && (
+                <>
+                  {' · '}
+                  <a
+                    href={mediaAttribution.sourcePageUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[var(--color-link)] underline"
+                  >
+                    {text('Trang nguồn ảnh', 'Source page')}
+                  </a>
+                </>
+              )}
             </figcaption>
           )}
         </figure>
@@ -623,13 +643,32 @@ export function PlaceDetailPage({ place, travel, onBack, onAddToTrip, busy = fal
                     · {text('Vĩ độ', 'Lat')} {lat.toFixed(4)}, {text('Kinh độ', 'Lon')} {lon.toFixed(4)}
                   </span>
                 )}
-                {openingHours && (
-                  <span className="inline-flex items-center gap-1.5">
-                    <Icon name="clock" size={15} />
-                    <span>{openingHours}</span>
-                  </span>
+                {googleMapsUrl && (
+                  <a
+                    href={googleMapsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="place-google-maps-link"
+                    className="inline-flex items-center gap-1 font-medium text-[var(--color-link)] underline"
+                  >
+                    <Icon name="map" size={14} />
+                    <span>{text('Xem trên Google Maps', 'View on Google Maps')}</span>
+                  </a>
                 )}
               </div>
+              {openingHoursLines.length > 0 && (
+                <div
+                  data-testid="place-opening-hours"
+                  className="flex flex-wrap items-start gap-x-2 gap-y-1 text-[13px] text-[var(--color-text-secondary)]"
+                >
+                  <Icon name="clock" size={15} className="mt-0.5 shrink-0" />
+                  <div className="flex flex-col gap-0.5">
+                    {openingHoursLines.map(line => (
+                      <span key={line}>{line}</span>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="flex flex-wrap items-stretch gap-3">
