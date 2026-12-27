@@ -101,35 +101,28 @@ try {
     pass('backend_order_preserved', `DOM #1 place_id=${firstDomId} matches backend #1`);
   }
 
-  // 4. Verify hero destination autocomplete & typing clears old selected canonical ID
-  const heroInput = page.locator('.rec-hero-input');
-  await heroInput.click();
-  await heroInput.fill('Đà Nẵng');
-  await page.waitForTimeout(250);
-  const firstOpt = page.locator('.rec-hero-input-wrap .rec-loc-option').first();
-  if (await firstOpt.count()) {
-    await firstOpt.click();
-    await page.waitForTimeout(450);
-    assert.ok(
-      page.url().includes('destination_id=') || page.url().includes('geographic_unit_id='),
-      'Selecting canonical location must reflect ID in URL params',
-    );
-    // Now type new text -> canonical ID must be cleared immediately
-    await heroInput.fill('Hà Nội');
-    await page.waitForTimeout(300);
-    assert.ok(
-      !page.url().includes('destination_id=') && !page.url().includes('geographic_unit_id='),
-      'Typing after selection must clear previous canonical ID',
-    );
-    const settleRankPromise = page.waitForResponse(
-      res => new URL(res.url()).pathname.endsWith('/api/intelligence/api/v1/recommendations/rank'),
-      { timeout: 15000 },
-    );
-    await heroInput.fill('');
-    await page.locator('#rec-hero-heading').click();
-    await settleRankPromise;
-    await page.waitForTimeout(400);
-    pass('hero_canonical_selection_and_clear', 'Canonical selection sets ID; editing text clears stale ID');
+  // 4. Verify split Province -> Area selectors and cascade reset on province change (Phase 4 B5)
+  const provTrigger = page.locator('#rec-province-select');
+  if (await provTrigger.count()) {
+    await provTrigger.click();
+    await page.waitForTimeout(200);
+    const firstProvOpt = page.getByRole('option', { name: /Đà Nẵng|Hà Nội/ }).first();
+    if (await firstProvOpt.count()) {
+      await firstProvOpt.click();
+      await page.waitForTimeout(450);
+      assert.ok(
+        page.url().includes('geographic_unit_id='),
+        'Selecting province must reflect geographic_unit_id in URL params',
+      );
+      await provTrigger.click();
+      await page.getByRole('option', { name: /Tất cả tỉnh\/thành|All provinces/ }).first().click();
+      await page.waitForTimeout(450);
+      assert.ok(
+        !page.url().includes('geographic_unit_id=') && !page.url().includes('destination_id='),
+        'Clearing province must clear stale geographic_unit_id and destination_id',
+      );
+      pass('province_area_selection_and_clear', 'Province selection sets geographic_unit_id; clearing resets scope');
+    }
   }
 
   // 5. Scroll first ranked card fully into viewport center to trigger IntersectionObserver (>=50% for >=400ms)
