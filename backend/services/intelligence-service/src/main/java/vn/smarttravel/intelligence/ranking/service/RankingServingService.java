@@ -408,7 +408,7 @@ public class RankingServingService {
         Set<UUID> expandedGeoIds = new LinkedHashSet<>();
         if (geoId != null) expandedGeoIds.add(geoId);
         if (input.has("expanded_geo_unit_ids") && input.path("expanded_geo_unit_ids").isArray()) {
-            require(input.path("expanded_geo_unit_ids").size() <= 100, "TOO_MANY_GEO_UNITS");
+            require(input.path("expanded_geo_unit_ids").size() <= 256, "TOO_MANY_GEO_UNITS");
             for (JsonNode n : input.path("expanded_geo_unit_ids")) {
                 expandedGeoIds.add(UUID.fromString(n.asText()));
             }
