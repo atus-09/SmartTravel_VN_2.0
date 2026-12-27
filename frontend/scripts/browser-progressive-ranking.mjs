@@ -37,7 +37,15 @@ try {
           }
           return route.fulfill({ json: { items: path.endsWith('/places') ? places : [], next_cursor: null } });
         });
-        await page.goto(server.resolvedUrls.local[0] + (['filtered', 'stale'].includes(scenario) ? 'goi-y?min_rating=4.5' : 'goi-y'), { waitUntil: 'domcontentloaded' });
+        await page.goto(
+          server.resolvedUrls.local[0] +
+            (scenario === 'stale'
+              ? 'goi-y?visit_time=MORNING&min_rating=4.5'
+              : scenario === 'filtered'
+                ? 'goi-y?min_rating=4.5'
+                : 'goi-y?visit_time=MORNING'),
+          { waitUntil: 'domcontentloaded' },
+        );
         const first = page.locator('#rec-results [data-place-id]').first();
         const sort = page.locator('#rec-results select');
         await expect(first).toHaveAttribute('data-place-id', 'place-0', { timeout: 20000 });

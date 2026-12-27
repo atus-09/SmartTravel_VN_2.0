@@ -1,0 +1,323 @@
+"""Unit tests for backend/infra/osm_importer.py (no libosmium or network required)."""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import MagicMock, patch
+import uuid
+
+INFRA_DIR = Path(__file__).resolve().parent
+if str(INFRA_DIR) not in sys.path:
+    sys.path.insert(0, str(INFRA_DIR))
+
+import osm_importer as imp  # noqa: E402
+
+
+def _make_candidate(
+    idx: int,
+    category: str,
+    name: str | None = None,
+    lat: float = 21.0285,
+    lon: float = 105.8542,
+    province: str = 'Hà Nội',
+    price: int | None = None,
+) -> imp.RawOsmCandidate:
+    ext_id = f'osm:node:{idx}'
+    label = name or f'{category} #{idx}'
+    return imp.RawOsmCandidate(
+        external_id=ext_id,
+        osm_type='node',
+        osm_id=idx,
+        name_vi=label,
+        name_en=None,
+        category_name=category,
+        latitude=lat,
+        longitude=lon,
+        address=f'{idx} Đường Test',
+        province=province,
+        country='Việt Nam',
+        price=price,
+        price_min=price,
+        price_max=None,
+        opening_hours=[],
+        wikidata_qid=f'Q{idx}' if idx % 2 == 0 else None,
+        wikipedia_ref=None,
+        commons_tag=None,
+        osm_description=None,
+    )
+
+
+class TestOsmImporter(unittest.TestCase):
+    def test_weekday_map_uses_sunday_zero(self) -> None:
+        shifts = imp.parse_opening_hours('Mo off; Tu-Su 08:00-17:00')
+        by_day = {row['weekday']: row for row in shifts}
+        self.assertNotIn(1, by_day, 'Monday must be weekday 1 and closed')
+        self.assertEqual(set(by_day.keys()), {0, 2, 3, 4, 5, 6})
+        for day in (0, 2, 3, 4, 5, 6):
+            self.assertEqual(by_day[day]['open'], '08:00')
+            self.assertEqual(by_day[day]['close'], '17:00')
+            self.assertFalse(by_day[day]['overnight'])
+
+    def test_opening_hours_multi_shift_overnight_clamp_and_cap(self) -> None:
+        multi = imp.parse_opening_hours('Mo 08:00-11:30,13:30-17:00')
+        self.assertEqual(len(multi), 2)
+        self.assertEqual((multi[0]['weekday'], multi[0]['open'], multi[0]['close']), (1, '08:00', '11:30'))
+        self.assertEqual((multi[1]['weekday'], multi[1]['open'], multi[1]['close']), (1, '13:30', '17:00'))
+
+        overnight = imp.parse_opening_hours('Fr-Sa 22:00-02:00')
+        self.assertEqual(len(overnight), 2)
+        self.assertEqual({r['weekday'] for r in overnight}, {5, 6})
+        self.assertTrue(all(r['overnight'] for r in overnight))
+
+        clamped = imp.parse_opening_hours('Su 09:00-24:00')
+        self.assertEqual(clamped, [{'weekday': 0, 'open': '09:00', 'close': '23:59', 'overnight': False}])
+
+        many = imp.parse_opening_hours('Mo-Su 06:00-08:00,09:00-11:00,12:00-14:00,15:00-17:00,18:00-20:00')
+        self.assertEqual(len(many), 28)
+
+    def test_pinned_existing_and_template_stops_not_truncated_by_limit(self) -> None:
+        candidates: list[imp.RawOsmCandidate] = []
+        # 200 existing pinned places
+        pinned_ext: set[str] = set()
+        for i in range(1, 201):
+            c = _make_candidate(i, 'Nhà hàng', name=f'Existing {i}', lat=21.0 + i * 0.001, lon=105.8)
+            candidates.append(c)
+            pinned_ext.add(c.external_id)
+
+        # 30 pinned template stops
+        template_stops: list[dict[str, object]] = []
+        for j in range(1, 31):
+            cid = 1000 + j
+            lat = 20.0 + j * 0.005
+            lon = 105.9
+            name = f'Template Stop {j}'
+            candidates.append(_make_candidate(cid, 'Danh lam thắng cảnh', name=name, lat=lat, lon=lon))
+            template_stops.append({
+                'id': f'tpl-{j}',
+                'name_vi': name,
+                'name_en': name,
+                'latitude': lat,
+                'longitude': lon,
+            })
+
+        # Extra unpinned candidates competing for limit=25
+        for k in range(2000, 2050):
+            candidates.append(_make_candidate(k, 'Cà phê', name=f'Extra Cafe {k}'))
+
+        selected = imp.select_balanced_region_places(
+            candidates,
+            limit=25,
+            pinned_external_ids=pinned_ext,
+            template_stops=template_stops,
+        )
+        selected_ext = {c.external_id for c in selected}
+        self.assertTrue(pinned_ext.issubset(selected_ext), 'All 200 pinned existing places must survive limit')
+        for stop in template_stops:
+            self.assertTrue(
+                any(imp.matches_template_stop(c.name_vi, c.name_en, c.latitude, c.longitude, stop) for c in selected),
+                f"Template stop {stop['id']} must not be truncated",
+            )
+
+    def test_additive_accommodation_quotas_including_motel_with_per_night_unit(self) -> None:
+        self.assertIn('Nhà nghỉ bình dân', imp.ACCOMMODATION_QUOTAS)
+        self.assertEqual(imp.CATEGORY_CODES['Nhà nghỉ bình dân'], 'motel')
+
+        candidates = [_make_candidate(i, 'Nhà hàng') for i in range(1, 12)]
+        accom_names = list(imp.ACCOMMODATION_QUOTAS.keys())
+        for idx, cat in enumerate(accom_names, start=500):
+            candidates.append(_make_candidate(idx, cat, price=350000))
+
+        selected = imp.select_balanced_region_places(candidates, limit=5)
+        selected_cats = {c.category_name for c in selected}
+        for cat in accom_names:
+            self.assertIn(cat, selected_cats, f'Accommodation category {cat} must be added beyond limit')
+            self.assertEqual(imp.infer_price_unit(cat, 350000), 'PER_NIGHT')
+        self.assertIsNone(imp.infer_price_unit('Khách sạn', None))
+        self.assertEqual(imp.infer_price_unit('Cà phê', 45000), 'PER_PERSON')
+
+    def test_scaled_target_quotas_include_all_five_categories_for_small_limits(self) -> None:
+        for limit in (25, 30):
+            quotas = imp.scale_target_quotas(limit)
+            self.assertEqual(set(quotas.keys()), set(imp.TARGET_QUOTAS.keys()))
+            self.assertTrue(all(v >= 1 for v in quotas.values()), f'Expected >=1 per category for limit={limit}: {quotas}')
+            self.assertLessEqual(sum(quotas.values()), limit)
+
+            candidates: list[imp.RawOsmCandidate] = []
+            idx = 1
+            for cat in imp.TARGET_QUOTAS:
+                for _ in range(15):
+                    candidates.append(_make_candidate(idx, cat))
+                    idx += 1
+            selected = imp.select_balanced_region_places(candidates, limit=limit)
+            selected_cats = {c.category_name for c in selected}
+            self.assertEqual(selected_cats, set(imp.TARGET_QUOTAS.keys()))
+            self.assertEqual(len(selected), limit)
+
+    def test_merge_preserves_opening_hours_and_cloudinary_urls(self) -> None:
+        existing_hours = [{'weekday': 1, 'open': '08:00', 'close': '17:00', 'overnight': False}]
+        existing = [
+            {
+                'place_id': str(uuid.uuid5(imp.OSM_NAMESPACE, 'osm:node:1')),
+                'external_id': 'osm:node:1',
+                'name': 'Bảo tàng Test',
+                'category_name': 'Bảo tàng',
+                'latitude': 21.0285,
+                'longitude': 105.8542,
+                'price': 50000,
+                'opening_hours': existing_hours,
+                'image_url': 'https://res.cloudinary.com/demo/image/upload/v1/place1.jpg',
+                'image': {
+                    'cloudinary_url': 'https://res.cloudinary.com/demo/image/upload/v1/place1.jpg',
+                    'image_url': 'https://commons.example/place1.jpg',
+                },
+            },
+            {
+                'place_id': str(uuid.uuid5(imp.OSM_NAMESPACE, 'osm:node:2')),
+                'external_id': 'osm:node:2',
+                'name': 'Absent From New Extract',
+                'category_name': 'Nhà hàng',
+                'latitude': 21.02,
+                'longitude': 105.85,
+                'price': 80000,
+                'opening_hours': [],
+            },
+        ]
+        new_records = [
+            {
+                'place_id': str(uuid.uuid5(imp.OSM_NAMESPACE, 'osm:node:1')),
+                'external_id': 'osm:node:1',
+                'name': 'Bảo tàng Test',
+                'category_name': 'Bảo tàng',
+                'latitude': 21.0285,
+                'longitude': 105.8542,
+                'price': 50000,
+                'opening_hours': [],
+                'image_url': None,
+                'image': {'image_url': 'https://commons.example/new1.jpg'},
+            },
+        ]
+        merged, report = imp.merge_with_existing_records(new_records, existing)
+        by_ext = {r['external_id']: r for r in merged}
+        self.assertEqual(by_ext['osm:node:1']['opening_hours'], existing_hours)
+        self.assertEqual(
+            by_ext['osm:node:1']['image']['cloudinary_url'],
+            'https://res.cloudinary.com/demo/image/upload/v1/place1.jpg',
+        )
+        self.assertEqual(
+            by_ext['osm:node:1']['image_url'],
+            'https://res.cloudinary.com/demo/image/upload/v1/place1.jpg',
+        )
+        self.assertIn('osm:node:2', by_ext)
+        self.assertEqual(report['preserved_opening_hours_count'], 1)
+        self.assertEqual(report['existing_retained_missing_from_pbf'], 1)
+
+    def test_dry_run_sends_zero_http_write_requests(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            in_file = tmp_path / 'in.json'
+            existing_file = tmp_path / 'existing.json'
+            report_file = tmp_path / 'report.json'
+            sample = [{
+                'place_id': str(uuid.uuid4()),
+                'external_id': 'osm:node:99',
+                'name': 'Dry Run Cafe',
+                'name_vi': 'Dry Run Cafe',
+                'category_name': 'Cà phê',
+                'province': 'Hà Nội',
+                'latitude': 21.0285,
+                'longitude': 105.8542,
+                'price': 45000,
+                'opening_hours': [],
+            }]
+            in_file.write_text(json.dumps(sample), encoding='utf-8')
+            existing_file.write_text(json.dumps(sample), encoding='utf-8')
+
+            mock_session = MagicMock()
+            args = argparse.Namespace(
+                input=str(in_file),
+                gateway='http://127.0.0.1:59999',
+                admin_email='',
+                admin_password='',
+                replace_legacy_demo=False,
+                skip_media=True,
+                dry_run=True,
+                existing_file=str(existing_file),
+                report=str(report_file),
+            )
+            with patch('osm_importer.requests.Session', side_effect=AssertionError('dry-run must not open HTTP session')):
+                rc = imp.cmd_import(args, session=mock_session)
+            self.assertEqual(rc, 0)
+            mock_session.request.assert_not_called()
+            mock_session.post.assert_not_called()
+            mock_session.patch.assert_not_called()
+            mock_session.put.assert_not_called()
+            mock_session.delete.assert_not_called()
+            report = json.loads(report_file.read_text(encoding='utf-8'))
+            self.assertTrue(report['dry_run'])
+            self.assertEqual(report['existing_retained'], 1)
+
+    def test_normalize_text_collapses_whitespace_and_report_deduplicates_retained(self) -> None:
+        self.assertEqual(imp.normalize_text('  Hồ   Xuân\t\nHương  Đà   Lạt '), 'ho xuan huong da lat')
+        self.assertEqual(imp.normalize_text('Đồi   chè   Cầu Đất'), 'doi che cau dat')
+
+        existing = [{
+            'place_id': 'pid-1',
+            'external_id': 'osm:node:1',
+            'name': 'Trùng Địa Điểm',
+            'latitude': 21.0285,
+            'longitude': 105.8542,
+            'opening_hours': [],
+        }]
+        # Two extracted records matching the exact same existing place
+        records = [
+            {
+                'place_id': 'pid-1',
+                'external_id': 'osm:node:1',
+                'name': 'Trùng Địa Điểm',
+                'category_name': 'Danh lam thắng cảnh',
+                'province': 'Hà Nội',
+                'latitude': 21.0285,
+                'longitude': 105.8542,
+                'price': 0,
+                'price_unit': 'PER_PERSON',
+                'opening_hours': [],
+            },
+            {
+                'place_id': 'pid-dup',
+                'external_id': 'osm:node:2',
+                'name': 'Trùng Địa Điểm',
+                'category_name': 'Danh lam thắng cảnh',
+                'province': 'Hà Nội',
+                'latitude': 21.0286,
+                'longitude': 105.8542,
+                'price': 0,
+                'price_unit': 'PER_PERSON',
+                'opening_hours': [],
+            },
+        ]
+        report = imp.build_import_report(records, existing, [])
+        self.assertEqual(report['existing_total'], 1)
+        self.assertLessEqual(report['existing_retained'], report['existing_total'])
+        self.assertEqual(report['existing_retained'], 1)
+
+    def test_way_sampling_and_manifest_tag_classification(self) -> None:
+        refs = list(range(1, 101)) + [1]  # closed polygon with 100 unique nodes
+        sampled = imp._sample_way_refs(refs, max_nodes=20)
+        self.assertEqual(len(sampled), 20)
+        self.assertEqual(sampled[0], 1)
+        self.assertEqual(sampled[-1], 100)
+        self.assertGreater(sampled[10], 45)
+
+        self.assertEqual(imp.classify_poi({'natural': 'water', 'name': 'Hồ Xuân Hương'}), 'Danh lam thắng cảnh')
+        self.assertEqual(imp.classify_poi({'amenity': 'ferry_terminal', 'name': 'Bến thuyền Tam Cốc'}), 'Điểm tham quan')
+        self.assertEqual(imp.classify_poi({'historic': 'bridge', 'name': 'Chùa Cầu Hội An'}), 'Danh lam thắng cảnh')
+        self.assertEqual(imp.classify_poi({'railway': 'station', 'name': 'Ga Đà Lạt'}), 'Điểm tham quan')
+        self.assertEqual(imp.classify_poi({'leisure': 'garden', 'name': 'Vườn hoa thành phố Đà Lạt'}), 'Danh lam thắng cảnh')
+
+
+if __name__ == '__main__':
+    unittest.main()

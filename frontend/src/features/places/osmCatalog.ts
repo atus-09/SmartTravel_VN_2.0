@@ -44,36 +44,52 @@ export const LEGACY_DEMO_PLACE_NAMES = new Set<string>(
   ].map(normalize),
 );
 
-const LEGACY_DEMO_OVERLAP_DESCRIPTIONS = new Map<string, string>([
-  [
-    normalize('Bảo tàng Dân tộc học Việt Nam'),
-    normalize('Không gian trong nhà giới thiệu văn hóa các dân tộc, còn khu ngoài trời có nhà truyền thống; khuôn viên rộng nên đi giày dễ bước.'),
-  ],
-  [
-    normalize('Chợ Đồng Xuân'),
-    normalize('Khu chợ trong nhà nhiều tầng với quầy hàng gia dụng và vải vóc; các lối chính đông hơn vào buổi sáng và cuối tuần.'),
-  ],
-  [
-    normalize('Dinh Độc Lập'),
-    normalize('Các phòng tiếp khách, phòng họp và khu tầng hầm cho thấy nhiều lớp lịch sử hiện đại; tuyến tham quan có nhiều cầu thang.'),
-  ],
-  [
-    normalize('Bảo tàng Chứng tích Chiến tranh'),
-    normalize('Các phòng trưng bày lưu tư liệu và hiện vật về chiến tranh; nội dung có thể nặng cảm xúc và cần thời gian đọc.'),
-  ],
-  [
-    normalize('Chợ Bến Thành'),
-    normalize('Khu chợ trung tâm có quầy thực phẩm, quà lưu niệm và hàng thủ công; nên hỏi giá trước khi mua và chú ý lối đi đông.'),
-  ],
-  [
-    normalize('Cầu Rồng'),
-    normalize('Cây cầu bắc qua sông Hàn có lối ngắm cảnh ở hai bờ; khu vực ven sông đông hơn vào các tối cuối tuần có sự kiện.'),
-  ],
-  [
-    normalize('Chợ Hàn'),
-    normalize('Chợ gần sông Hàn bán đặc sản đóng gói, trái cây và đồ dùng; nên kiểm tra nhãn và hỏi rõ khối lượng trước khi mua.'),
-  ],
+const LEGACY_DEMO_DESCRIPTIONS = new Map<string, string>([
+  [normalize('Hồ Hoàn Kiếm'), normalize('Lối dạo quanh hồ nằm giữa khu phố cổ và khu hành chính trung tâm; có thể kết hợp ngắm Tháp Rùa và cầu Thê Húc từ bờ hồ.')],
+  [normalize('Văn Miếu Quốc Tử Giám'), normalize('Quần thể sân trong, hồ Văn và bia tiến sĩ kể lại lịch sử giáo dục Nho học; nên dành thời gian đọc bảng giới thiệu ở từng khu.')],
+  [normalize('Bảo tàng Dân tộc học Việt Nam'), normalize('Không gian trong nhà giới thiệu văn hóa các dân tộc, còn khu ngoài trời có nhà truyền thống; khuôn viên rộng nên đi giày dễ bước.')],
+  [normalize('Chợ Đồng Xuân'), normalize('Khu chợ trong nhà nhiều tầng với quầy hàng gia dụng và vải vóc; các lối chính đông hơn vào buổi sáng và cuối tuần.')],
+  [normalize('Phố ẩm thực Tống Duy Tân'), normalize('Dãy quán ăn gần khu phố cổ có lựa chọn món nóng buổi tối; giá và chỗ ngồi thay đổi theo từng quán.')],
+  [normalize('Dinh Độc Lập'), normalize('Các phòng tiếp khách, phòng họp và khu tầng hầm cho thấy nhiều lớp lịch sử hiện đại; tuyến tham quan có nhiều cầu thang.')],
+  [normalize('Bảo tàng Chứng tích Chiến tranh'), normalize('Các phòng trưng bày lưu tư liệu và hiện vật về chiến tranh; nội dung có thể nặng cảm xúc và cần thời gian đọc.')],
+  [normalize('Chợ Bến Thành'), normalize('Khu chợ trung tâm có quầy thực phẩm, quà lưu niệm và hàng thủ công; nên hỏi giá trước khi mua và chú ý lối đi đông.')],
+  [normalize('Phố đi bộ Nguyễn Huệ'), normalize('Quảng trường lát đá nối trụ sở UBND thành phố với bến Bạch Đằng; buổi tối có nhiều người dạo bộ và biểu diễn đường phố.')],
+  [normalize('Bến Bạch Đằng'), normalize('Dải công viên ven sông có ghế nghỉ và lối đi bộ; khách có thể quan sát tàu thuyền mà không cần mua vé dịch vụ.')],
+  [normalize('Bãi biển Mỹ Khê'), normalize('Bờ cát dài thuận tiện cho tản bộ và ngắm biển; nắng giữa trưa mạnh nên nên chuẩn bị nước và đồ che nắng.')],
+  [normalize('Danh thắng Ngũ Hành Sơn'), normalize('Các ngọn núi đá vôi có lối bậc, hang và điểm nhìn ra biển; một số đoạn dốc không phù hợp nếu khó đi cầu thang.')],
+  [normalize('Cầu Rồng'), normalize('Cây cầu bắc qua sông Hàn có lối ngắm cảnh ở hai bờ; khu vực ven sông đông hơn vào các tối cuối tuần có sự kiện.')],
+  [normalize('Chợ Hàn'), normalize('Chợ gần sông Hàn bán đặc sản đóng gói, trái cây và đồ dùng; nên kiểm tra nhãn và hỏi rõ khối lượng trước khi mua.')],
+  [normalize('Bảo tàng Điêu khắc Chăm Đà Nẵng'), normalize('Bộ sưu tập điêu khắc Chăm được sắp theo thời kỳ và địa điểm khai quật; chú giải giúp nối các hiện vật với bối cảnh kiến trúc.')],
+  [normalize('Phố cổ Hội An'), normalize('Các tuyến phố ven sông có nhà gỗ, hội quán và cửa hiệu thủ công; buổi tối đẹp nhưng dòng người dày ở những ngõ chính.')],
+  [normalize('Đại Nội Huế'), normalize('Hoàng thành có nhiều cổng, sân và cung điện trong một khuôn viên lớn; cần vài giờ nếu muốn đi trọn tuyến ngoài trời.')],
+  [normalize('Chùa Thiên Mụ'), normalize('Ngôi chùa trên đồi nhìn xuống sông Hương có tháp Phước Duyên và sân vườn yên tĩnh; đường xuống bến có bậc đá.')],
+  [normalize('Chợ Đông Ba'), normalize('Chợ lâu đời cạnh sông Hương có khu hàng ăn và quầy đặc sản Huế; lối đi nhỏ nên giữ đồ cá nhân gọn khi đông khách.')],
+  [normalize('Làng hương Thủy Xuân'), normalize('Các bó hương nhiều màu được phơi dọc con đường làng; có thể hỏi người làm nghề về công đoạn se hương trước khi chụp ảnh.')],
+  [normalize('Hồ Xuân Hương'), normalize('Vòng hồ ở trung tâm Đà Lạt thích hợp cho một quãng đi bộ nhẹ; sương và mưa chiều có thể làm mặt đường trơn.')],
+  [normalize('Thác Datanla'), normalize('Lối đi xuyên rừng dẫn tới các tầng thác và điểm ngắm nước; thời gian chờ dịch vụ vui chơi có thể dài vào ngày nghỉ.')],
+  [normalize('Đồi chè Cầu Đất'), normalize('Các luống chè trên đồi mở ra tầm nhìn rộng, thường có sương sớm; đường từ trung tâm thành phố khá xa.')],
+  [normalize('Vườn hoa thành phố Đà Lạt'), normalize('Các luống hoa thay đổi theo mùa trong khuôn viên có lối đi lát; cảnh quan phụ thuộc thời điểm chăm sóc và thời tiết.')],
+  [normalize('Vịnh Hạ Long'), normalize('Các tuyến tàu đi qua đảo đá vôi và hang trên vịnh; lịch trình phụ thuộc thời tiết nên nên chừa thời gian dự phòng.')],
+  [normalize('Bảo tàng Quảng Ninh'), normalize('Tòa nhà ven biển có các tầng trưng bày về thiên nhiên, khai khoáng và đời sống địa phương; dành thời gian cho khu hiện vật than.')],
+  [normalize('Bãi biển Bãi Cháy'), normalize('Bãi cát đô thị gần khu dịch vụ, thuận tiện đi dạo buổi chiều; tiện ích và mật độ khách thay đổi theo mùa.')],
+  [normalize('Làng chài Cửa Vạn'), normalize('Cụm nhà nổi giữa vịnh giúp hình dung nếp sống làng chài; chuyến thuyền và mặt nước phụ thuộc điều kiện thời tiết.')],
+  [normalize('Nhà thờ Lớn Hà Nội'), normalize('Công trình đá nằm giữa các phố nhỏ của khu trung tâm; có thể ngắm kiến trúc từ quảng trường bên ngoài khi không vào khuôn viên.')],
 ]);
+
+const CANONICAL_CATEGORY_META: Record<string, { code: string; name_en: string }> = {
+  [normalize('Điểm tham quan')]: { code: 'attraction', name_en: 'Attraction' },
+  [normalize('Danh lam thắng cảnh')]: { code: 'scenic', name_en: 'Scenic spot' },
+  [normalize('Bảo tàng')]: { code: 'museum', name_en: 'Museum' },
+  [normalize('Nhà hàng')]: { code: 'restaurant', name_en: 'Restaurant' },
+  [normalize('Cà phê')]: { code: 'cafe', name_en: 'Cafe' },
+  [normalize('Ẩm thực')]: { code: 'cuisine', name_en: 'Local cuisine' },
+  [normalize('Khách sạn')]: { code: 'hotel', name_en: 'Hotel' },
+  [normalize('Homestay')]: { code: 'homestay', name_en: 'Homestay' },
+  [normalize('Nhà nghỉ')]: { code: 'guesthouse', name_en: 'Guesthouse' },
+  [normalize('Hostel')]: { code: 'hostel', name_en: 'Hostel' },
+  [normalize('Nhà nghỉ bình dân')]: { code: 'motel', name_en: 'Motel' },
+  [normalize('Căn hộ')]: { code: 'apartment', name_en: 'Apartment' },
+};
 
 export function isSyntheticFixtureSuite(row: Resource): boolean {
   const id = String(row.place_id ?? row.id ?? '');
@@ -89,21 +105,24 @@ export function isTestPlaceRecord(row: Resource): boolean {
   );
 }
 
-export function isLegacySeededDemoPlace(row: Resource): boolean {
+export function isLegacySeededDemoPlace(row: Resource, openDataPlaces: Resource[] = []): boolean {
   if (row.source === 'geofabrik-osm' || typeof row.external_id === 'string') return false;
   const normName = normalize(String(row.name_vi ?? row.name ?? ''));
-  if (!LEGACY_DEMO_PLACE_NAMES.has(normName)) return false;
+  const expectedLegacyDesc = LEGACY_DEMO_DESCRIPTIONS.get(normName);
+  if (!expectedLegacyDesc) return false;
 
-  const expectedLegacyDesc = LEGACY_DEMO_OVERLAP_DESCRIPTIONS.get(normName);
-  if (!expectedLegacyDesc) {
-    // 22 legacy-only names not present in osm-places.json
-    return true;
-  }
-
-  // For the 7 overlapping landmarks, distinguish old seed_demo rows from newly imported DB records
-  const desc = normalize(String(row.description ?? ''));
+  // Only treat rows with the exact legacy seed_demo.py description (and no media) as legacy demo;
+  // never strip real DB places imported for the 4 new regions or matching OpenData without that marker.
   const hasMedia = Array.isArray(row.media_keys) && row.media_keys.length > 0;
-  return !hasMedia && (desc === expectedLegacyDesc || desc === '');
+  if (hasMedia) return false;
+
+  const desc = normalize(String(row.description ?? ''));
+  if (desc === expectedLegacyDesc) return true;
+
+  if (openDataPlaces.length > 0 && findMatchingOpenDataPlace(row, openDataPlaces)) {
+    return false;
+  }
+  return false;
 }
 
 function distanceKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -226,6 +245,7 @@ export function hydratePlaceWithOpenData(place: Resource, openDataPlaces: Resour
     province: place.province ?? match.province,
     country: place.country ?? match.country,
     category_name: place.category_name ?? match.category_name,
+    price_unit: place.price_unit ?? match.price_unit ?? null,
     ...(hasImageUrl || !matchImageUrl
       ? {}
       : {
@@ -282,43 +302,41 @@ export function mergeCatalogWithOpenData(params: {
   // Strip the 29 legacy seed_demo places only once OSM places exist in catalog DB;
   // isolated P02 local CI DBs start with only seed_demo rows needed for smoke writes.
   const hasImportedOsmPlaces = catalogPlaces.some(
-    cp => !isTestPlaceRecord(cp) && !isLegacySeededDemoPlace(cp) && isMatchedOpenDataPlace(cp),
+    cp => !isTestPlaceRecord(cp) && !isLegacySeededDemoPlace(cp, openDataPlaces) && isMatchedOpenDataPlace(cp),
   );
   const activeCatalogPlaces = catalogPlaces.filter(
-    cp => !isTestPlaceRecord(cp) && (!hasImportedOsmPlaces || !isLegacySeededDemoPlace(cp)),
+    cp => !isTestPlaceRecord(cp) && (!hasImportedOsmPlaces || !isLegacySeededDemoPlace(cp, openDataPlaces)),
   );
 
   const nextCategories = [...categories];
   const categoryIdByNorm = new Map<string, string>();
+  const categoryIdByCode = new Map<string, string>();
   for (const c of nextCategories) {
     const id = String(c.category_id ?? c.id ?? '');
-    if (id && c.name) categoryIdByNorm.set(normalize(String(c.name)), id);
-    if (id && c.name_vi) categoryIdByNorm.set(normalize(String(c.name_vi)), id);
+    if (!id) continue;
+    if (typeof c.code === 'string' && c.code.trim()) {
+      categoryIdByCode.set(c.code.trim().toLowerCase(), id);
+    }
+    if (c.name) categoryIdByNorm.set(normalize(String(c.name)), id);
+    if (c.name_vi) categoryIdByNorm.set(normalize(String(c.name_vi)), id);
   }
 
   const ensureCategoryId = (name: string): string => {
     const norm = normalize(name);
+    const meta = CANONICAL_CATEGORY_META[norm];
+    if (meta && categoryIdByCode.has(meta.code)) return categoryIdByCode.get(meta.code)!;
     const existing = categoryIdByNorm.get(norm);
     if (existing) return existing;
     const virtualId = `osm-cat-${norm.replace(/[^a-z0-9]+/g, '-')}`;
     categoryIdByNorm.set(norm, virtualId);
+    if (meta?.code) categoryIdByCode.set(meta.code, virtualId);
     nextCategories.push({
       category_id: virtualId,
       id: virtualId,
+      ...(meta?.code ? { code: meta.code } : {}),
       name,
       name_vi: name,
-      name_en:
-        name === 'Nhà hàng'
-          ? 'Restaurant'
-          : name === 'Cà phê'
-            ? 'Cafe'
-            : name === 'Danh lam thắng cảnh'
-              ? 'Attractions'
-              : name === 'Bảo tàng'
-                ? 'Museum'
-                : name === 'Ẩm thực'
-                  ? 'Local cuisine'
-                  : name,
+      name_en: meta?.name_en ?? name,
       active: true,
     });
     return virtualId;

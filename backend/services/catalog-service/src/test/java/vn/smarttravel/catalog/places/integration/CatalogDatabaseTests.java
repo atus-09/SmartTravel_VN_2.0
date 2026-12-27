@@ -362,4 +362,165 @@ class CatalogDatabaseTests {
                 .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
                 .satisfies(ex->assertThat(((org.springframework.web.server.ResponseStatusException)ex).getStatusCode().value()).isEqualTo(409));
     }
+
+    @Test void v12SeedsCanonicalCategoryCodesAndPersistsPlaceNameEnPriceMaxPriceUnit() {
+        var expectedCodes = List.of(
+                "attraction", "museum", "scenic",
+                "restaurant", "cafe", "cuisine",
+                "hotel", "homestay", "guesthouse", "hostel", "motel", "apartment"
+        );
+        var actualCodes = db.queryForList(
+                "SELECT code FROM catalog.categories WHERE active = true AND code = ANY(?)",
+                String.class,
+                (Object) expectedCodes.toArray(String[]::new)
+        );
+        assertThat(actualCodes).containsExactlyInAnyOrderElementsOf(expectedCodes);
+
+        // Public taxonomy representation exposes code on categories (including homestay, closing F-03).
+        var taxonomy = context.getBean(TaxonomyRepository.class);
+        var catViews = taxonomy.list("categories").stream()
+                .map(row -> vn.smarttravel.catalog.shared.web.Representations.taxonomy("categories", row))
+                .toList();
+        assertThat(catViews).anySatisfy(row -> {
+            assertThat(row.get("code")).isEqualTo("homestay");
+            assertThat(row.get("name")).isEqualTo("Homestay");
+        });
+
+        // Explicit code on category create is preserved; blank code falls back to UUID.
+        String customCode = "custom_" + UUID.randomUUID().toString().substring(0, 8);
+        var customCat = taxonomy.create("categories", Map.of("name", "Custom Code Cat", "code", " " + customCode + " "), USER);
+        assertThat(customCat.get("code")).isEqualTo(customCode);
+        var blankCodeCat = taxonomy.create("categories", Map.of("name", "Blank Code Cat", "code", "   "), USER);
+        assertThat(blankCodeCat.get("code").toString()).matches("[0-9a-f-]{36}");
+
+        // POST/PATCH persist name_en, price_max, price_unit; invalid price_unit is rejected.
+        var body = input("V12 place metadata fixture");
+        body.put("name_en", "V12 Metadata Fixture");
+        body.put("price", 150000);
+        body.put("price_max", 300000);
+        body.put("price_unit", "PER_NIGHT");
+        var created = places.create(body, USER);
+        UUID id = (UUID) created.get("place_id");
+        assertThat(created.get("name_en")).isEqualTo("V12 Metadata Fixture");
+        assertThat(((Number) created.get("price_min")).intValue()).isEqualTo(150000);
+        assertThat(((Number) created.get("price_max")).intValue()).isEqualTo(300000);
+        assertThat(created.get("price_unit")).isEqualTo("PER_NIGHT");
+        var represented = vn.smarttravel.catalog.shared.web.Representations.place(created);
+        assertThat(represented.get("price_unit")).isEqualTo("PER_NIGHT");
+        assertThat(places.place(id, false).get("price_unit")).isEqualTo("PER_NIGHT");
+
+        var patched = places.update(id, 1, Map.of("price_unit", "PER_PERSON", "price_max", 450000), USER);
+        assertThat(patched.get("price_unit")).isEqualTo("PER_PERSON");
+        assertThat(((Number) patched.get("price_max")).intValue()).isEqualTo(450000);
+        places.update(id, 2, Map.of("status", "PUBLISHED"), USER);
+        var publicRead = vn.smarttravel.catalog.shared.web.Representations.place(places.place(id, true));
+        assertThat(publicRead.get("price_unit")).isEqualTo("PER_PERSON");
+
+        assertThatThrownBy(() -> places.update(id, 3, Map.of("price_unit", "PER_HOUR"), USER))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((org.springframework.web.server.ResponseStatusException) ex).getStatusCode().value()).isEqualTo(400));
+
+        assertThatThrownBy(() -> db.update("UPDATE catalog.places SET price_unit='PER_HOUR' WHERE place_id=?", id))
+                .isInstanceOf(org.springframework.dao.DataAccessException.class);
+        assertThat(places.place(id, true).get("price_unit")).isEqualTo("PER_PERSON");
+
+        var badCreate = input("V12 invalid unit");
+        badCreate.put("price_unit", "INVALID");
+        assertThatThrownBy(() -> places.create(badCreate, USER))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+        assertThat(db.queryForObject("SELECT count(*) FROM catalog.places WHERE name_vi='V12 invalid unit'", Integer.class)).isZero();
+
+        // Public GET /api/v1/categories representation exposes code (including homestay, closing F-03).
+        var publicCategories = new vn.smarttravel.catalog.places.controller.CatalogController(
+                new vn.smarttravel.catalog.places.service.CatalogService(places, null, taxonomy),
+                null
+        );
+        var categoriesReq = new org.springframework.mock.web.MockHttpServletRequest("GET", "/api/v1/categories");
+        @SuppressWarnings("unchecked")
+        var apiCategories = (Map<String, Object>) publicCategories.taxonomy(categoriesReq);
+        @SuppressWarnings("unchecked")
+        var apiItems = (List<Map<String, Object>>) apiCategories.get("items");
+        assertThat(apiItems).anySatisfy(row -> {
+            assertThat(row.get("code")).isEqualTo("homestay");
+            assertThat(row.get("name")).isEqualTo("Homestay");
+        });
+    }
+
+    private String loadV12GuardBlock() throws Exception {
+        String migrationSql = java.nio.file.Files.readString(
+                java.nio.file.Path.of("src/main/resources/db/migration/V12__category_codes_and_price_unit.sql")
+        );
+        int start = migrationSql.indexOf("DO $$");
+        int end = migrationSql.indexOf("END $$;", start) + "END $$;".length();
+        assertThat(start).isGreaterThanOrEqualTo(0);
+        return migrationSql.substring(start, end);
+    }
+
+    @Test void v12CategoryCollisionGuardCoversAllThreeCasesAndRollsBackCleanly() throws Exception {
+        String guardBlock = loadV12GuardBlock();
+        var tx = new org.springframework.transaction.support.TransactionTemplate(context.getBean(DataSourceTransactionManager.class));
+
+        // Case 1: canonical code already held by an unrelated category.
+        UUID unrelatedId = UUID.randomUUID();
+        assertThatThrownBy(() -> tx.executeWithoutResult(status -> {
+            db.update("UPDATE catalog.categories SET code=? WHERE code='homestay'", "tmp-orig-" + unrelatedId.toString().substring(0, 8));
+            db.update("INSERT INTO catalog.categories(category_id, parent_id, code, name_vi, name_en, active) VALUES(?, NULL, 'homestay', 'Loại không liên quan', 'Unrelated', true)",
+                    unrelatedId);
+            db.execute(guardBlock);
+        })).isInstanceOf(org.springframework.dao.DataAccessException.class)
+                .hasMessageContaining("already held by unrelated category");
+        assertThat(db.queryForObject("SELECT count(*) FROM catalog.categories WHERE category_id=?", Integer.class, unrelatedId)).isZero();
+        assertThat(db.queryForObject("SELECT name_vi FROM catalog.categories WHERE code='homestay'", String.class)).isEqualTo("Homestay");
+
+        // Case 2: match_count > 1 (multiple non-canonical rows match the same target code).
+        UUID dupA = UUID.randomUUID(), dupB = UUID.randomUUID();
+        assertThatThrownBy(() -> tx.executeWithoutResult(status -> {
+            db.update("UPDATE catalog.categories SET code=? WHERE code='homestay'", "tmp-multi-" + dupA.toString().substring(0, 8));
+            db.update("INSERT INTO catalog.categories(category_id, parent_id, code, name_vi, name_en, active) VALUES(?, NULL, ?, 'Homestay', 'Homestay', true)",
+                    dupB, "tmp-multi-2-" + dupB.toString().substring(0, 8));
+            db.execute(guardBlock);
+        })).isInstanceOf(org.springframework.dao.DataAccessException.class)
+                .hasMessageContaining("2 rows match target code");
+        assertThat(db.queryForObject("SELECT count(*) FROM catalog.categories WHERE category_id=?", Integer.class, dupB)).isZero();
+        assertThat(db.queryForObject("SELECT count(*) FROM catalog.categories WHERE code='homestay'", Integer.class)).isEqualTo(1);
+
+        // Case 3: duplicate row alongside an existing canonical code.
+        UUID dupId = UUID.randomUUID();
+        assertThatThrownBy(() -> tx.executeWithoutResult(status -> {
+            db.update("INSERT INTO catalog.categories(category_id, parent_id, code, name_vi, name_en, active) VALUES(?, NULL, ?, 'Homestay', 'Homestay', true)",
+                    dupId, "dup-homestay-" + dupId.toString().substring(0, 8));
+            db.execute(guardBlock);
+        })).isInstanceOf(org.springframework.dao.DataAccessException.class)
+                .hasMessageContaining("duplicates existing canonical code");
+        assertThat(db.queryForObject("SELECT count(*) FROM catalog.categories WHERE category_id=?", Integer.class, dupId)).isZero();
+    }
+
+    @Test void v12BackfillsUuidCodedCategoryAndReactivatesInactiveCanonicalRow() throws Exception {
+        String guardBlock = loadV12GuardBlock();
+        var tx = new org.springframework.transaction.support.TransactionTemplate(context.getBean(DataSourceTransactionManager.class));
+
+        // Backfill UUID-coded 'Danh lam thắng cảnh' -> 'scenic' (plus name_en & active=true).
+        tx.executeWithoutResult(status -> {
+            String legacyUuidCode = UUID.randomUUID().toString();
+            UUID scenicId = db.queryForObject("SELECT category_id FROM catalog.categories WHERE code='scenic'", UUID.class);
+            db.update("UPDATE catalog.categories SET code=?, name_en=NULL, active=false WHERE category_id=?", legacyUuidCode, scenicId);
+
+            // Existing canonical 'homestay' row marked inactive must be reactivated.
+            UUID homestayId = db.queryForObject("SELECT category_id FROM catalog.categories WHERE code='homestay'", UUID.class);
+            db.update("UPDATE catalog.categories SET active=false WHERE category_id=?", homestayId);
+
+            db.execute(guardBlock);
+
+            var scenicRow = db.queryForMap("SELECT code, name_en, active FROM catalog.categories WHERE category_id=?", scenicId);
+            assertThat(scenicRow.get("code")).isEqualTo("scenic");
+            assertThat(scenicRow.get("name_en")).isEqualTo("Scenic spot");
+            assertThat(scenicRow.get("active")).isEqualTo(true);
+
+            var homestayRow = db.queryForMap("SELECT code, active FROM catalog.categories WHERE category_id=?", homestayId);
+            assertThat(homestayRow.get("code")).isEqualTo("homestay");
+            assertThat(homestayRow.get("active")).isEqualTo(true);
+
+            status.setRollbackOnly();
+        });
+    }
 }

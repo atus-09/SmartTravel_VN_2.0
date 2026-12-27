@@ -49,7 +49,8 @@
           "media_keys": [
             "synthetic"
           ],
-          "source_version": 1
+          "source_version": 1,
+          "price_unit": "PER_PERSON"
         }
       ],
       "next_cursor": null,
@@ -67,6 +68,7 @@
     },
     "request": {
       "name": "synthetic",
+      "name_en": "synthetic",
       "address": "synthetic",
       "description": "synthetic",
       "latitude": 10.762622,
@@ -85,6 +87,8 @@
         "00000000-0000-4000-8000-000000000001"
       ],
       "price": 0,
+      "price_max": 0,
+      "price_unit": "PER_PERSON",
       "currency": "VND",
       "opening_hours": [
         {
@@ -138,7 +142,8 @@
       "media_keys": [
         "synthetic"
       ],
-      "source_version": 1
+      "source_version": 1,
+      "price_unit": "PER_PERSON"
     }
   },
   "catalog_api_v1_admin_places_get": {
@@ -189,7 +194,8 @@
       "media_keys": [
         "synthetic"
       ],
-      "source_version": 1
+      "source_version": 1,
+      "price_unit": "PER_PERSON"
     }
   },
   "catalog_api_v1_admin_places_update": {
@@ -202,6 +208,7 @@
     },
     "request": {
       "name": "synthetic",
+      "name_en": "synthetic",
       "address": "synthetic",
       "description": "synthetic",
       "latitude": 10.762622,
@@ -220,6 +227,8 @@
         "00000000-0000-4000-8000-000000000001"
       ],
       "price": 0,
+      "price_max": 0,
+      "price_unit": "PER_PERSON",
       "currency": "VND",
       "opening_hours": [
         {
@@ -273,7 +282,8 @@
       "media_keys": [
         "synthetic"
       ],
-      "source_version": 1
+      "source_version": 1,
+      "price_unit": "PER_PERSON"
     }
   },
   "catalog_api_v1_admin_places_delete": {
@@ -335,7 +345,8 @@
           "media_keys": [
             "synthetic"
           ],
-          "source_version": 1
+          "source_version": 1,
+          "price_unit": "PER_PERSON"
         }
       ],
       "next_cursor": null,
@@ -391,7 +402,8 @@
       "media_keys": [
         "synthetic"
       ],
-      "source_version": 1
+      "source_version": 1,
+      "price_unit": "PER_PERSON"
     }
   },
   "placeStatus": {
@@ -445,7 +457,8 @@
       "media_keys": [
         "synthetic"
       ],
-      "source_version": 1
+      "source_version": 1,
+      "price_unit": "PER_PERSON"
     }
   },
   "catalog_api_v1_admin_geographic_units_list": {
@@ -719,6 +732,7 @@
       "items": [
         {
           "id": "00000000-0000-4000-8000-000000000001",
+          "code": "synthetic",
           "name": "synthetic",
           "active": true,
           "version": 1
@@ -738,11 +752,13 @@
       "Idempotency-Key": "synthetic-fixed-key"
     },
     "request": {
+      "code": "synthetic",
       "name": "synthetic",
       "active": true
     },
     "response": {
       "id": "00000000-0000-4000-8000-000000000001",
+      "code": "synthetic",
       "name": "synthetic",
       "active": true,
       "version": 1
@@ -758,6 +774,7 @@
     },
     "response": {
       "id": "00000000-0000-4000-8000-000000000001",
+      "code": "synthetic",
       "name": "synthetic",
       "active": true,
       "version": 1
@@ -777,6 +794,7 @@
     },
     "response": {
       "id": "00000000-0000-4000-8000-000000000001",
+      "code": "synthetic",
       "name": "synthetic",
       "active": true,
       "version": 1
@@ -803,6 +821,7 @@
       "items": [
         {
           "id": "20000000-0000-4000-8000-000000000001",
+          "code": "synthetic",
           "name": "synthetic",
           "active": true,
           "version": 1
@@ -1565,7 +1584,8 @@
           "media_keys": [
             "synthetic"
           ],
-          "source_version": 1
+          "source_version": 1,
+          "price_unit": "PER_PERSON"
         }
       ],
       "missing_ids": []
@@ -1645,7 +1665,8 @@
           "media_keys": [
             "synthetic"
           ],
-          "source_version": 1
+          "source_version": 1,
+          "price_unit": "PER_PERSON"
         }
       ],
       "next_cursor": null,
@@ -1708,7 +1729,8 @@
           "media_keys": [
             "synthetic"
           ],
-          "source_version": 1
+          "source_version": 1,
+          "price_unit": "PER_PERSON"
         }
       ],
       "missing_ids": [
