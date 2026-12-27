@@ -1227,8 +1227,10 @@
         {
           "offering_id": "00000000-0000-4000-8000-000000000001",
           "place_id": "10000000-0000-4000-8000-000000000001",
+          "destination_id": "00000000-0000-4000-8000-000000000001",
           "type": "SERVICE",
           "name": "synthetic",
+          "description": "synthetic",
           "price": 0,
           "price_min": 0,
           "price_max": 0,
@@ -1236,6 +1238,22 @@
           "price_status": "UNKNOWN",
           "price_source_url": "synthetic",
           "price_verified_at": "2026-10-08T00:00:00Z",
+          "source_url": "synthetic",
+          "verified_at": "2026-10-08T00:00:00Z",
+          "lunar_note": "synthetic",
+          "cancel_reason": "synthetic",
+          "cancelled_at": "2026-10-08T00:00:00Z",
+          "schedules": [
+            {
+              "schedule_id": "00000000-0000-4000-8000-000000000001",
+              "starts_at": "2026-10-08T00:00:00Z",
+              "ends_at": "2026-10-08T00:00:00Z",
+              "timezone": "synthetic",
+              "status": "ACTIVE",
+              "cancel_reason": "synthetic",
+              "cancelled_at": "2026-10-08T00:00:00Z"
+            }
+          ],
           "is_primary": false,
           "currency": "VND",
           "version": 1,
@@ -1258,8 +1276,10 @@
     },
     "request": {
       "place_id": "10000000-0000-4000-8000-000000000001",
+      "destination_id": "00000000-0000-4000-8000-000000000001",
       "type": "SERVICE",
       "name": "synthetic",
+      "description": "synthetic",
       "price": 0,
       "price_min": 0,
       "price_max": 0,
@@ -1268,14 +1288,27 @@
       "price_source_url": "synthetic",
       "price_source_note": "synthetic",
       "price_verified_at": "2026-10-08T00:00:00Z",
+      "source_url": "synthetic",
+      "verified_at": "2026-10-08T00:00:00Z",
+      "lunar_note": "synthetic",
       "is_primary": false,
-      "currency": "VND"
+      "currency": "VND",
+      "schedules": [
+        {
+          "schedule_id": "00000000-0000-4000-8000-000000000001",
+          "starts_at": "2026-10-08T00:00:00Z",
+          "ends_at": "2026-10-08T00:00:00Z",
+          "timezone": "synthetic"
+        }
+      ]
     },
     "response": {
       "offering_id": "00000000-0000-4000-8000-000000000001",
       "place_id": "10000000-0000-4000-8000-000000000001",
+      "destination_id": "00000000-0000-4000-8000-000000000001",
       "type": "SERVICE",
       "name": "synthetic",
+      "description": "synthetic",
       "price": 0,
       "price_min": 0,
       "price_max": 0,
@@ -1283,6 +1316,22 @@
       "price_status": "UNKNOWN",
       "price_source_url": "synthetic",
       "price_verified_at": "2026-10-08T00:00:00Z",
+      "source_url": "synthetic",
+      "verified_at": "2026-10-08T00:00:00Z",
+      "lunar_note": "synthetic",
+      "cancel_reason": "synthetic",
+      "cancelled_at": "2026-10-08T00:00:00Z",
+      "schedules": [
+        {
+          "schedule_id": "00000000-0000-4000-8000-000000000001",
+          "starts_at": "2026-10-08T00:00:00Z",
+          "ends_at": "2026-10-08T00:00:00Z",
+          "timezone": "synthetic",
+          "status": "ACTIVE",
+          "cancel_reason": "synthetic",
+          "cancelled_at": "2026-10-08T00:00:00Z"
+        }
+      ],
       "is_primary": false,
       "currency": "VND",
       "version": 1,
@@ -1301,8 +1350,10 @@
     "response": {
       "offering_id": "00000000-0000-4000-8000-000000000001",
       "place_id": "10000000-0000-4000-8000-000000000001",
+      "destination_id": "00000000-0000-4000-8000-000000000001",
       "type": "SERVICE",
       "name": "synthetic",
+      "description": "synthetic",
       "price": 0,
       "price_min": 0,
       "price_max": 0,
@@ -1310,6 +1361,22 @@
       "price_status": "UNKNOWN",
       "price_source_url": "synthetic",
       "price_verified_at": "2026-10-08T00:00:00Z",
+      "source_url": "synthetic",
+      "verified_at": "2026-10-08T00:00:00Z",
+      "lunar_note": "synthetic",
+      "cancel_reason": "synthetic",
+      "cancelled_at": "2026-10-08T00:00:00Z",
+      "schedules": [
+        {
+          "schedule_id": "00000000-0000-4000-8000-000000000001",
+          "starts_at": "2026-10-08T00:00:00Z",
+          "ends_at": "2026-10-08T00:00:00Z",
+          "timezone": "synthetic",
+          "status": "ACTIVE",
+          "cancel_reason": "synthetic",
+          "cancelled_at": "2026-10-08T00:00:00Z"
+        }
+      ],
       "is_primary": false,
       "currency": "VND",
       "version": 1,
@@ -1327,8 +1394,10 @@
     },
     "request": {
       "place_id": "10000000-0000-4000-8000-000000000001",
+      "destination_id": "00000000-0000-4000-8000-000000000001",
       "type": "SERVICE",
       "name": "synthetic",
+      "description": "synthetic",
       "price": 0,
       "price_min": 0,
       "price_max": 0,
@@ -1337,15 +1406,29 @@
       "price_source_url": "synthetic",
       "price_source_note": "synthetic",
       "price_verified_at": "2026-10-08T00:00:00Z",
+      "source_url": "synthetic",
+      "verified_at": "2026-10-08T00:00:00Z",
+      "lunar_note": "synthetic",
+      "cancel_reason": "synthetic",
       "is_primary": false,
       "currency": "VND",
-      "status": "DRAFT"
+      "status": "DRAFT",
+      "schedules": [
+        {
+          "schedule_id": "00000000-0000-4000-8000-000000000001",
+          "starts_at": "2026-10-08T00:00:00Z",
+          "ends_at": "2026-10-08T00:00:00Z",
+          "timezone": "synthetic"
+        }
+      ]
     },
     "response": {
       "offering_id": "00000000-0000-4000-8000-000000000001",
       "place_id": "10000000-0000-4000-8000-000000000001",
+      "destination_id": "00000000-0000-4000-8000-000000000001",
       "type": "SERVICE",
       "name": "synthetic",
+      "description": "synthetic",
       "price": 0,
       "price_min": 0,
       "price_max": 0,
@@ -1353,6 +1436,22 @@
       "price_status": "UNKNOWN",
       "price_source_url": "synthetic",
       "price_verified_at": "2026-10-08T00:00:00Z",
+      "source_url": "synthetic",
+      "verified_at": "2026-10-08T00:00:00Z",
+      "lunar_note": "synthetic",
+      "cancel_reason": "synthetic",
+      "cancelled_at": "2026-10-08T00:00:00Z",
+      "schedules": [
+        {
+          "schedule_id": "00000000-0000-4000-8000-000000000001",
+          "starts_at": "2026-10-08T00:00:00Z",
+          "ends_at": "2026-10-08T00:00:00Z",
+          "timezone": "synthetic",
+          "status": "ACTIVE",
+          "cancel_reason": "synthetic",
+          "cancelled_at": "2026-10-08T00:00:00Z"
+        }
+      ],
       "is_primary": false,
       "currency": "VND",
       "version": 1,
@@ -1382,8 +1481,10 @@
         {
           "offering_id": "00000000-0000-4000-8000-000000000001",
           "place_id": "10000000-0000-4000-8000-000000000001",
+          "destination_id": "00000000-0000-4000-8000-000000000001",
           "type": "SERVICE",
           "name": "synthetic",
+          "description": "synthetic",
           "price": 0,
           "price_min": 0,
           "price_max": 0,
@@ -1391,6 +1492,22 @@
           "price_status": "UNKNOWN",
           "price_source_url": "synthetic",
           "price_verified_at": "2026-10-08T00:00:00Z",
+          "source_url": "synthetic",
+          "verified_at": "2026-10-08T00:00:00Z",
+          "lunar_note": "synthetic",
+          "cancel_reason": "synthetic",
+          "cancelled_at": "2026-10-08T00:00:00Z",
+          "schedules": [
+            {
+              "schedule_id": "00000000-0000-4000-8000-000000000001",
+              "starts_at": "2026-10-08T00:00:00Z",
+              "ends_at": "2026-10-08T00:00:00Z",
+              "timezone": "synthetic",
+              "status": "ACTIVE",
+              "cancel_reason": "synthetic",
+              "cancelled_at": "2026-10-08T00:00:00Z"
+            }
+          ],
           "is_primary": false,
           "currency": "VND",
           "version": 1
@@ -1414,8 +1531,10 @@
         {
           "offering_id": "00000000-0000-4000-8000-000000000001",
           "place_id": "10000000-0000-4000-8000-000000000001",
+          "destination_id": "00000000-0000-4000-8000-000000000001",
           "type": "SERVICE",
           "name": "synthetic",
+          "description": "synthetic",
           "price": 0,
           "price_min": 0,
           "price_max": 0,
@@ -1423,6 +1542,22 @@
           "price_status": "UNKNOWN",
           "price_source_url": "synthetic",
           "price_verified_at": "2026-10-08T00:00:00Z",
+          "source_url": "synthetic",
+          "verified_at": "2026-10-08T00:00:00Z",
+          "lunar_note": "synthetic",
+          "cancel_reason": "synthetic",
+          "cancelled_at": "2026-10-08T00:00:00Z",
+          "schedules": [
+            {
+              "schedule_id": "00000000-0000-4000-8000-000000000001",
+              "starts_at": "2026-10-08T00:00:00Z",
+              "ends_at": "2026-10-08T00:00:00Z",
+              "timezone": "synthetic",
+              "status": "ACTIVE",
+              "cancel_reason": "synthetic",
+              "cancelled_at": "2026-10-08T00:00:00Z"
+            }
+          ],
           "is_primary": false,
           "currency": "VND",
           "version": 1
@@ -1431,6 +1566,294 @@
       "next_cursor": null,
       "as_of": "2026-10-08T00:00:00Z",
       "watermark": 1
+    }
+  },
+  "listFestivals": {
+    "path": "/api/v1/festivals",
+    "method": "GET",
+    "status": 200,
+    "headers": {
+      "If-Match": "\"1\"",
+      "Idempotency-Key": "synthetic-fixed-key"
+    },
+    "response": {
+      "items": [
+        {
+          "festival_id": "00000000-0000-4000-8000-000000000001",
+          "offering_id": "00000000-0000-4000-8000-000000000001",
+          "place_id": "10000000-0000-4000-8000-000000000001",
+          "place_name": "synthetic",
+          "destination_id": "00000000-0000-4000-8000-000000000001",
+          "destination_name": "synthetic",
+          "name": "synthetic",
+          "description": "synthetic",
+          "status": "PUBLISHED",
+          "source_url": "synthetic",
+          "verified_at": "2026-10-08T00:00:00Z",
+          "lunar_note": "synthetic",
+          "cancel_reason": "synthetic",
+          "cancelled_at": "2026-10-08T00:00:00Z",
+          "price": 0,
+          "price_min": 0,
+          "price_max": 0,
+          "price_unit": "PER_ITEM",
+          "price_status": "UNKNOWN",
+          "currency": "VND",
+          "match_confidence": "CONFIRMED",
+          "schedules": [
+            {
+              "schedule_id": "00000000-0000-4000-8000-000000000001",
+              "starts_at": "2026-10-08T00:00:00Z",
+              "ends_at": "2026-10-08T00:00:00Z",
+              "timezone": "synthetic",
+              "status": "ACTIVE",
+              "cancel_reason": "synthetic",
+              "cancelled_at": "2026-10-08T00:00:00Z"
+            }
+          ],
+          "version": 1
+        }
+      ],
+      "next_cursor": null,
+      "as_of": "2026-10-08T00:00:00Z",
+      "watermark": 1
+    }
+  },
+  "getFestival": {
+    "path": "/api/v1/festivals/00000000-0000-4000-8000-000000000001",
+    "method": "GET",
+    "status": 200,
+    "headers": {
+      "If-Match": "\"1\"",
+      "Idempotency-Key": "synthetic-fixed-key"
+    },
+    "response": {
+      "festival_id": "00000000-0000-4000-8000-000000000001",
+      "offering_id": "00000000-0000-4000-8000-000000000001",
+      "place_id": "10000000-0000-4000-8000-000000000001",
+      "place_name": "synthetic",
+      "destination_id": "00000000-0000-4000-8000-000000000001",
+      "destination_name": "synthetic",
+      "name": "synthetic",
+      "description": "synthetic",
+      "status": "PUBLISHED",
+      "source_url": "synthetic",
+      "verified_at": "2026-10-08T00:00:00Z",
+      "lunar_note": "synthetic",
+      "cancel_reason": "synthetic",
+      "cancelled_at": "2026-10-08T00:00:00Z",
+      "price": 0,
+      "price_min": 0,
+      "price_max": 0,
+      "price_unit": "PER_ITEM",
+      "price_status": "UNKNOWN",
+      "currency": "VND",
+      "match_confidence": "CONFIRMED",
+      "schedules": [
+        {
+          "schedule_id": "00000000-0000-4000-8000-000000000001",
+          "starts_at": "2026-10-08T00:00:00Z",
+          "ends_at": "2026-10-08T00:00:00Z",
+          "timezone": "synthetic",
+          "status": "ACTIVE",
+          "cancel_reason": "synthetic",
+          "cancelled_at": "2026-10-08T00:00:00Z"
+        }
+      ],
+      "version": 1
+    }
+  },
+  "placeFestivals": {
+    "path": "/api/v1/places/10000000-0000-4000-8000-000000000001/festivals",
+    "method": "GET",
+    "status": 200,
+    "headers": {
+      "If-Match": "\"1\"",
+      "Idempotency-Key": "synthetic-fixed-key"
+    },
+    "response": {
+      "items": [
+        {
+          "festival_id": "00000000-0000-4000-8000-000000000001",
+          "offering_id": "00000000-0000-4000-8000-000000000001",
+          "place_id": "10000000-0000-4000-8000-000000000001",
+          "place_name": "synthetic",
+          "destination_id": "00000000-0000-4000-8000-000000000001",
+          "destination_name": "synthetic",
+          "name": "synthetic",
+          "description": "synthetic",
+          "status": "PUBLISHED",
+          "source_url": "synthetic",
+          "verified_at": "2026-10-08T00:00:00Z",
+          "lunar_note": "synthetic",
+          "cancel_reason": "synthetic",
+          "cancelled_at": "2026-10-08T00:00:00Z",
+          "price": 0,
+          "price_min": 0,
+          "price_max": 0,
+          "price_unit": "PER_ITEM",
+          "price_status": "UNKNOWN",
+          "currency": "VND",
+          "match_confidence": "CONFIRMED",
+          "schedules": [
+            {
+              "schedule_id": "00000000-0000-4000-8000-000000000001",
+              "starts_at": "2026-10-08T00:00:00Z",
+              "ends_at": "2026-10-08T00:00:00Z",
+              "timezone": "synthetic",
+              "status": "ACTIVE",
+              "cancel_reason": "synthetic",
+              "cancelled_at": "2026-10-08T00:00:00Z"
+            }
+          ],
+          "version": 1
+        }
+      ],
+      "next_cursor": null,
+      "as_of": "2026-10-08T00:00:00Z",
+      "watermark": 1
+    }
+  },
+  "cancelFestival": {
+    "path": "/api/v1/admin/festivals/00000000-0000-4000-8000-000000000001/cancel",
+    "method": "POST",
+    "status": 200,
+    "headers": {
+      "If-Match": "\"1\"",
+      "Idempotency-Key": "synthetic-fixed-key"
+    },
+    "request": {
+      "reason": "synthetic"
+    },
+    "response": {
+      "offering_id": "00000000-0000-4000-8000-000000000001",
+      "place_id": "10000000-0000-4000-8000-000000000001",
+      "destination_id": "00000000-0000-4000-8000-000000000001",
+      "type": "SERVICE",
+      "name": "synthetic",
+      "description": "synthetic",
+      "price": 0,
+      "price_min": 0,
+      "price_max": 0,
+      "price_unit": "PER_ITEM",
+      "price_status": "UNKNOWN",
+      "price_source_url": "synthetic",
+      "price_verified_at": "2026-10-08T00:00:00Z",
+      "source_url": "synthetic",
+      "verified_at": "2026-10-08T00:00:00Z",
+      "lunar_note": "synthetic",
+      "cancel_reason": "synthetic",
+      "cancelled_at": "2026-10-08T00:00:00Z",
+      "schedules": [
+        {
+          "schedule_id": "00000000-0000-4000-8000-000000000001",
+          "starts_at": "2026-10-08T00:00:00Z",
+          "ends_at": "2026-10-08T00:00:00Z",
+          "timezone": "synthetic",
+          "status": "ACTIVE",
+          "cancel_reason": "synthetic",
+          "cancelled_at": "2026-10-08T00:00:00Z"
+        }
+      ],
+      "is_primary": false,
+      "currency": "VND",
+      "version": 1,
+      "price_source_note": "synthetic",
+      "status": "DRAFT"
+    }
+  },
+  "cancelFestivalSchedule": {
+    "path": "/api/v1/admin/festivals/00000000-0000-4000-8000-000000000001/schedules/00000000-0000-4000-8000-000000000001/cancel",
+    "method": "POST",
+    "status": 200,
+    "headers": {
+      "If-Match": "\"1\"",
+      "Idempotency-Key": "synthetic-fixed-key"
+    },
+    "request": {
+      "reason": "synthetic"
+    },
+    "response": {
+      "offering_id": "00000000-0000-4000-8000-000000000001",
+      "place_id": "10000000-0000-4000-8000-000000000001",
+      "destination_id": "00000000-0000-4000-8000-000000000001",
+      "type": "SERVICE",
+      "name": "synthetic",
+      "description": "synthetic",
+      "price": 0,
+      "price_min": 0,
+      "price_max": 0,
+      "price_unit": "PER_ITEM",
+      "price_status": "UNKNOWN",
+      "price_source_url": "synthetic",
+      "price_verified_at": "2026-10-08T00:00:00Z",
+      "source_url": "synthetic",
+      "verified_at": "2026-10-08T00:00:00Z",
+      "lunar_note": "synthetic",
+      "cancel_reason": "synthetic",
+      "cancelled_at": "2026-10-08T00:00:00Z",
+      "schedules": [
+        {
+          "schedule_id": "00000000-0000-4000-8000-000000000001",
+          "starts_at": "2026-10-08T00:00:00Z",
+          "ends_at": "2026-10-08T00:00:00Z",
+          "timezone": "synthetic",
+          "status": "ACTIVE",
+          "cancel_reason": "synthetic",
+          "cancelled_at": "2026-10-08T00:00:00Z"
+        }
+      ],
+      "is_primary": false,
+      "currency": "VND",
+      "version": 1,
+      "price_source_note": "synthetic",
+      "status": "DRAFT"
+    }
+  },
+  "cloneFestivalNextYear": {
+    "path": "/api/v1/admin/festivals/00000000-0000-4000-8000-000000000001/clone-next-year",
+    "method": "POST",
+    "status": 201,
+    "headers": {
+      "If-Match": "\"1\"",
+      "Idempotency-Key": "synthetic-fixed-key"
+    },
+    "request": {},
+    "response": {
+      "offering_id": "00000000-0000-4000-8000-000000000001",
+      "place_id": "10000000-0000-4000-8000-000000000001",
+      "destination_id": "00000000-0000-4000-8000-000000000001",
+      "type": "SERVICE",
+      "name": "synthetic",
+      "description": "synthetic",
+      "price": 0,
+      "price_min": 0,
+      "price_max": 0,
+      "price_unit": "PER_ITEM",
+      "price_status": "UNKNOWN",
+      "price_source_url": "synthetic",
+      "price_verified_at": "2026-10-08T00:00:00Z",
+      "source_url": "synthetic",
+      "verified_at": "2026-10-08T00:00:00Z",
+      "lunar_note": "synthetic",
+      "cancel_reason": "synthetic",
+      "cancelled_at": "2026-10-08T00:00:00Z",
+      "schedules": [
+        {
+          "schedule_id": "00000000-0000-4000-8000-000000000001",
+          "starts_at": "2026-10-08T00:00:00Z",
+          "ends_at": "2026-10-08T00:00:00Z",
+          "timezone": "synthetic",
+          "status": "ACTIVE",
+          "cancel_reason": "synthetic",
+          "cancelled_at": "2026-10-08T00:00:00Z"
+        }
+      ],
+      "is_primary": false,
+      "currency": "VND",
+      "version": 1,
+      "price_source_note": "synthetic",
+      "status": "DRAFT"
     }
   },
   "listPlaceSourceRefs": {

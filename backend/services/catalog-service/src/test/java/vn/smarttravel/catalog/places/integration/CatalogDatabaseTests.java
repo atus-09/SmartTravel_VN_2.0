@@ -36,6 +36,7 @@ class CatalogDatabaseTests {
         @Bean BusinessRepository business(JdbcTemplate db,CatalogRepository places,ObjectMapper json){return new BusinessRepository(db,places,json);}
         @Bean TaxonomyRepository taxonomy(JdbcTemplate db,CatalogRepository places){return new TaxonomyRepository(db,places);}
         @Bean OfferingRepository offerings(JdbcTemplate db,CatalogRepository places){return new OfferingRepository(db,places);}
+        @Bean vn.smarttravel.catalog.offerings.repository.FestivalRepository festivals(JdbcTemplate db,OfferingRepository offerings){return new vn.smarttravel.catalog.offerings.repository.FestivalRepository(db,offerings);}
         @Bean vn.smarttravel.catalog.places.repository.PlaceSourceRefRepository placeSourceRefs(JdbcTemplate db){return new vn.smarttravel.catalog.places.repository.PlaceSourceRefRepository(db);}
         @Bean vn.smarttravel.catalog.media.repository.MediaRepository mediaRepo(JdbcTemplate db){return new vn.smarttravel.catalog.media.repository.MediaRepository(db);}
         @Bean vn.smarttravel.catalog.media.service.MediaService mediaService(vn.smarttravel.catalog.media.repository.MediaRepository repo){return new vn.smarttravel.catalog.media.service.MediaService(repo,System.getProperty("java.io.tmpdir")+"/smarttravel-catalog-dbtest-media-"+UUID.randomUUID(),"http://127.0.0.1:1");}
@@ -164,7 +165,7 @@ class CatalogDatabaseTests {
         assertThatThrownBy(()->taxonomy.create("geographic-units",Map.of("unit_type","PROVINCE","code",code,"name","Range B","valid_from","2025-01-01","valid_to","2026-12-31","version",2),USER)).isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
         UUID place=create("Offering anchor");places.update(place,1,Map.of("status","PUBLISHED"),USER);var offerings=context.getBean(OfferingRepository.class);UUID event=(UUID)offerings.create(Map.of("place_id",place,"item_type","EVENT","name","Timed free fixture","price",0),USER).get("offering_id");
         assertThatThrownBy(()->offerings.update(event,1,Map.of("status","PUBLISHED"))).isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
-        offerings.update(event,1,Map.of("schedules",List.of(Map.of("starts_at","2026-10-11T01:00:00Z","ends_at","2026-10-11T02:00:00Z"))));offerings.update(event,2,Map.of("status","PUBLISHED"));assertThat(offerings.list(place,true)).hasSize(1);
+        offerings.update(event,1,Map.of("source_url","https://example.invalid/timed-event","schedules",List.of(Map.of("starts_at","2026-10-11T01:00:00Z","ends_at","2026-10-11T02:00:00Z"))));offerings.update(event,2,Map.of("status","PUBLISHED"));assertThat(offerings.list(place,true)).hasSize(1);
     }
     @Test void offeringPublicationPreservesDraftEditsAndRejectsHiddenAnchors(){
         UUID place=create("Non-AI offering publication");
@@ -734,6 +735,7 @@ class CatalogDatabaseTests {
                 Map.entry("place_id", pEventOnly.toString()), Map.entry("type", "EVENT"), Map.entry("name", "Festival Ticket"),
                 Map.entry("price_min", 150000), Map.entry("price_max", 150000), Map.entry("price_unit", "PER_ITEM"),
                 Map.entry("price_status", "VERIFIED"), Map.entry("price_source_url", "https://example.invalid/ev"),
+                Map.entry("source_url", "https://example.invalid/ev-festival"),
                 Map.entry("price_verified_at", nowIso), Map.entry("status", "PUBLISHED"), Map.entry("currency", "VND"),
                 Map.entry("schedules", List.of(Map.of("starts_at", "2027-02-01T08:00:00+07:00", "ends_at", "2027-02-01T18:00:00+07:00", "timezone", "Asia/Ho_Chi_Minh")))
         ), USER);
@@ -873,5 +875,148 @@ class CatalogDatabaseTests {
         // P5-5: 5 local cultural tags exist alongside existing 'heritage'.
         var tagCodes = db.queryForList("SELECT code FROM catalog.tags WHERE code IS NOT NULL", String.class);
         assertThat(tagCodes).contains("heritage", "di-tich", "lang-nghe", "am-thuc-dia-phuong", "chua-dinh", "trai-nghiem-dia-phuong");
+    }
+
+    @Test void v16FestivalsScheduleStabilityGeoMatcherCancelAndClone() {
+        var taxonomy = context.getBean(TaxonomyRepository.class);
+        var offerings = context.getBean(OfferingRepository.class);
+        var festivals = context.getBean(vn.smarttravel.catalog.offerings.repository.FestivalRepository.class);
+
+        UUID hcmcProv = (UUID) taxonomy.create("geographic-units", Map.of("name", "P6 TP.HCM Prov", "level", "PROVINCE", "code", "P6-HCMC", "valid_from", "2025-07-01"), USER).get("geographic_unit_id");
+        UUID diAnUnit = (UUID) taxonomy.create("geographic-units", Map.of("name", "P6 Dĩ An", "level", "WARD", "parent_id", hcmcProv.toString(), "code", "P6-DIAN", "valid_from", "2025-07-01"), USER).get("geographic_unit_id");
+        UUID otherProv = (UUID) taxonomy.create("geographic-units", Map.of("name", "P6 Khác", "level", "PROVINCE", "code", "P6-OTHER", "valid_from", "2025-07-01"), USER).get("geographic_unit_id");
+        UUID destHcmc = (UUID) taxonomy.create("destinations", Map.of("name", "P6 TP.HCM", "geographic_unit_ids", List.of(hcmcProv.toString())), USER).get("destination_id");
+        taxonomy.update("destinations", destHcmc, 1L, Map.of("status", "PUBLISHED"), USER);
+        UUID destDiAn = (UUID) taxonomy.create("destinations", Map.of("name", "P6 Dĩ An Dest", "geographic_unit_ids", List.of(diAnUnit.toString())), USER).get("destination_id");
+        taxonomy.update("destinations", destDiAn, 1L, Map.of("status", "PUBLISHED"), USER);
+        UUID destOther = (UUID) taxonomy.create("destinations", Map.of("name", "P6 Khác Dest", "geographic_unit_ids", List.of(otherProv.toString())), USER).get("destination_id");
+        taxonomy.update("destinations", destOther, 1L, Map.of("status", "PUBLISHED"), USER);
+
+        var pInput = input("P6 Đình Dĩ An");
+        pInput.put("geographic_unit_id", diAnUnit.toString());
+        UUID placeDiAn = (UUID) places.create(pInput, USER).get("place_id");
+        places.update(placeDiAn, 1L, Map.of("status", "PUBLISHED"), USER);
+        UUID draftPlace = create("P6 Draft Venue");
+
+        String s1Start = "2027-01-05T00:00:00+07:00";
+        String s1End = "2027-01-06T00:00:00+07:00"; // all-day 05/01 -> 00:00 next day
+        String s2Start = "2027-01-06T22:00:00+07:00";
+        String s2End = "2027-01-07T02:00:00+07:00"; // overnight 06->07/01
+
+        // P6-03: Publish rules require source_url, >= 1 ACTIVE schedule, and PUBLISHED venue.
+        assertThatThrownBy(() -> offerings.create(Map.of(
+                "place_id", placeDiAn.toString(), "type", "EVENT", "name", "No Source Fest",
+                "status", "PUBLISHED", "schedules", List.of(Map.of("starts_at", s1Start, "ends_at", s1End))), USER))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .hasMessageContaining("422");
+        assertThatThrownBy(() -> offerings.create(Map.of(
+                "place_id", placeDiAn.toString(), "type", "EVENT", "name", "No Sched Fest",
+                "source_url", "https://example.invalid/fest", "status", "PUBLISHED", "schedules", List.of()), USER))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .hasMessageContaining("422");
+        assertThatThrownBy(() -> offerings.create(Map.of(
+                "place_id", draftPlace.toString(), "type", "EVENT", "name", "Draft Venue Fest",
+                "source_url", "https://example.invalid/fest", "status", "PUBLISHED",
+                "schedules", List.of(Map.of("starts_at", s1Start, "ends_at", s1End))), USER))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .hasMessageContaining("422");
+
+        // Create & publish valid EVENT festival with 2 schedules.
+        var created = offerings.create(Map.of(
+                "place_id", placeDiAn.toString(), "destination_id", destHcmc.toString(), "type", "EVENT",
+                "name", "Lễ hội P6 Dĩ An", "description", "Mô tả lễ hội",
+                "source_url", "https://example.invalid/p6-fest", "lunar_note", "15 tháng Giêng âm lịch",
+                "status", "PUBLISHED",
+                "schedules", List.of(
+                        Map.of("starts_at", s1Start, "ends_at", s1End),
+                        Map.of("starts_at", s2Start, "ends_at", s2End))), USER);
+        UUID festId = (UUID) created.get("offering_id");
+        @SuppressWarnings("unchecked") var scheds = (List<Map<String, Object>>) created.get("schedules");
+        assertThat(scheds).hasSize(2);
+        UUID sid1 = (UUID) scheds.get(0).get("schedule_id");
+        UUID sid2 = (UUID) scheds.get(1).get("schedule_id");
+
+        // P6-02 (P6-3): updating with both schedule_ids preserves IDs; omitting 1/2 or sending empty or unknown throws 422.
+        var updatedBoth = offerings.update(festId, 1L, Map.of("schedules", List.of(
+                Map.of("schedule_id", sid1.toString(), "starts_at", s1Start, "ends_at", s1End),
+                Map.of("schedule_id", sid2.toString(), "starts_at", s2Start, "ends_at", s2End))));
+        @SuppressWarnings("unchecked") var schedsAfter = (List<Map<String, Object>>) updatedBoth.get("schedules");
+        assertThat(schedsAfter).extracting(r -> r.get("schedule_id")).containsExactly(sid1, sid2);
+
+        assertThatThrownBy(() -> offerings.update(festId, 2L, Map.of("schedules", List.of(
+                Map.of("schedule_id", sid1.toString(), "starts_at", s1Start, "ends_at", s1End)))))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class).hasMessageContaining("422");
+        assertThatThrownBy(() -> offerings.update(festId, 2L, Map.of("schedules", List.of())))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class).hasMessageContaining("422");
+        assertThatThrownBy(() -> offerings.update(festId, 2L, Map.of("schedules", List.of(
+                Map.of("schedule_id", sid1.toString(), "starts_at", s1Start, "ends_at", s1End),
+                Map.of("schedule_id", sid2.toString(), "starts_at", s2Start, "ends_at", s2End),
+                Map.of("schedule_id", UUID.randomUUID().toString(), "starts_at", s1Start, "ends_at", s1End)))))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class).hasMessageContaining("422");
+
+        // P6-02b (X10): omitting schedules preserves existing schedules; archiving works without schedules.
+        var renamed = offerings.update(festId, 2L, Map.of("name", "Lễ hội P6 Dĩ An v2"));
+        assertThat(renamed.get("name_vi")).isEqualTo("Lễ hội P6 Dĩ An v2");
+        @SuppressWarnings("unchecked") var schedsRenamed = (List<Map<String, Object>>) renamed.get("schedules");
+        assertThat(schedsRenamed).extracting(r -> r.get("schedule_id")).containsExactly(sid1, sid2);
+        offerings.archive(festId, 3L);
+        offerings.update(festId, 4L, Map.of("status", "PUBLISHED"));
+
+        // P6-02d (X10): destination_id update persists valid scope & rejects inconsistent scope with 422.
+        var moved = offerings.update(festId, 5L, Map.of("destination_id", destDiAn.toString()));
+        assertThat(moved.get("destination_id")).isEqualTo(destDiAn);
+        assertThatThrownBy(() -> offerings.update(festId, 6L, Map.of("destination_id", destOther.toString())))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class).hasMessageContaining("422");
+
+        // P6-02c (X10): cancel 1 schedule, keep CANCELLED history, and re-add new ACTIVE schedule at same starts_at.
+        var afterCancelSched = festivals.cancelSchedule(festId, sid2, 6L, "Đổi lịch biểu diễn");
+        @SuppressWarnings("unchecked") var schedsWithCancel = (List<Map<String, Object>>) afterCancelSched.get("schedules");
+        assertThat(schedsWithCancel).hasSize(2);
+        assertThat(schedsWithCancel.get(1).get("status")).isEqualTo("CANCELLED");
+
+        var readded = offerings.update(festId, 7L, Map.of("schedules", List.of(
+                Map.of("schedule_id", sid1.toString(), "starts_at", s1Start, "ends_at", s1End),
+                Map.of("starts_at", s2Start, "ends_at", s2End))));
+        @SuppressWarnings("unchecked") var schedsReadded = (List<Map<String, Object>>) readded.get("schedules");
+        assertThat(schedsReadded).hasSize(3);
+
+        // P6-05 (P6-4): inclusive VN from/to date window.
+        assertThat(festivals.listPublic(null, destHcmc, null, "2027-01-04", "2027-01-04")).isEmpty();
+        assertThat(festivals.listPublic(null, destHcmc, null, "2027-01-05", "2027-01-06"))
+                .extracting(r -> r.get("offering_id")).contains(festId);
+        assertThat(festivals.listPublic(null, destHcmc, null, "2027-01-07", "2027-01-07"))
+                .extracting(r -> r.get("offering_id")).contains(festId);
+
+        // P6-06 (P6-1): place in Dĩ An matches TP.HCM CONFIRMED; HCMC-only (no place) matches Dĩ An NEEDS_VERIFICATION.
+        var hcmcWideOnly = offerings.create(Map.of(
+                "destination_id", destHcmc.toString(), "type", "EVENT", "name", "Lễ hội TP.HCM Chung",
+                "source_url", "https://example.invalid/hcmc", "status", "PUBLISHED",
+                "schedules", List.of(Map.of("starts_at", s1Start, "ends_at", s1End))), USER);
+        UUID hcmcFestId = (UUID) hcmcWideOnly.get("offering_id");
+        var diAnQuery = festivals.listPublic(null, destDiAn, null, "2027-01-05", "2027-01-06");
+        var confById = new HashMap<UUID, Object>();
+        diAnQuery.forEach(r -> confById.put((UUID) r.get("offering_id"), r.get("match_confidence")));
+        assertThat(confById.get(festId)).isEqualTo("CONFIRMED");
+        assertThat(confById.get(hcmcFestId)).isEqualTo("NEEDS_VERIFICATION");
+        assertThat(festivals.listPublic(null, destOther, null, "2027-01-05", "2027-01-06")).isEmpty();
+
+        // P6-08: clone-next-year preserves lunar_note as DRAFT without source_url or schedules.
+        var cloned = festivals.cloneNextYear(festId, USER);
+        UUID clonedId = (UUID) cloned.get("offering_id");
+        assertThat(cloned.get("status")).isEqualTo("DRAFT");
+        assertThat(cloned.get("lunar_note")).isEqualTo("15 tháng Giêng âm lịch");
+        assertThat(cloned.get("source_url")).isNull();
+        assertThat((List<?>) cloned.get("schedules")).isEmpty();
+
+        // P6-04 (P6-2): cancel requires reason; list hides CANCELLED & DRAFT; detail returns CANCELLED compact and 404 for DRAFT.
+        assertThatThrownBy(() -> festivals.cancelFestival(festId, 8L, "   "))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class).hasMessageContaining("400");
+        festivals.cancelFestival(festId, 8L, "Thời tiết xấu");
+        assertThat(festivals.listPublic(null, destHcmc, null, "2027-01-05", "2027-01-07"))
+                .extracting(r -> r.get("offering_id")).doesNotContain(festId, clonedId);
+        assertThat(festivals.getPublic(festId).get("status")).isEqualTo("CANCELLED");
+        assertThat(festivals.getPublic(festId).get("cancel_reason")).isEqualTo("Thời tiết xấu");
+        assertThatThrownBy(() -> festivals.getPublic(clonedId))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class).hasMessageContaining("404");
     }
 }

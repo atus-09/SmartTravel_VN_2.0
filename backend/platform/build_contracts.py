@@ -98,20 +98,59 @@ PLACE_WRITE = patch(obj({k:CATALOG_PLACE['properties'][k] for k in (
     'tag_ids','amenity_ids','geographic_unit_id','destination_ids','price','price_min','price_max',
     'price_unit','price_status','price_source_url','price_source_note','price_verified_at','currency',
     'opening_hours','media_keys')}))
+NULLABLE_UUID = {'type': ['string', 'null'], 'format': 'uuid'}
+SCHEDULE_ITEM = obj({
+    'schedule_id': U,
+    'starts_at': T,
+    'ends_at': T,
+    'timezone': {'type': 'string', 'minLength': 1, 'maxLength': 64},
+    'status': enum('ACTIVE', 'CANCELLED'),
+    'cancel_reason': NULLABLE_TEXT,
+    'cancelled_at': NULLABLE_TS,
+}, ['schedule_id', 'starts_at', 'ends_at', 'timezone', 'status'])
+SCHEDULE_WRITE = obj({
+    'schedule_id': NULLABLE_UUID,
+    'starts_at': T,
+    'ends_at': T,
+    'timezone': {'type': 'string', 'minLength': 1, 'maxLength': 64},
+}, ['starts_at', 'ends_at'])
 OFFER_BASE_REQUIRED = ['offering_id','place_id','type','name','price','currency','version']
 OFFER_PUBLIC = obj({
-    'offering_id':U,'place_id':U,'type':enum('SERVICE','TOUR','EVENT','ACTIVITY','EXPERIENCE'),'name':S,
+    'offering_id':U,'place_id':NULLABLE_UUID,'destination_id':NULLABLE_UUID,
+    'type':enum('SERVICE','TOUR','EVENT','ACTIVITY','EXPERIENCE'),'name':S,
+    'description':{'type':['string','null']},
     'price':NULLABLE_PRICE,'price_min':NULLABLE_PRICE,'price_max':NULLABLE_PRICE,
     'price_unit':PRICE_UNIT,'price_status':PRICE_STATUS,'price_source_url':NULLABLE_TEXT,'price_verified_at':NULLABLE_TS,
+    'source_url':NULLABLE_TEXT,'verified_at':NULLABLE_TS,'lunar_note':NULLABLE_TEXT,
+    'cancel_reason':NULLABLE_TEXT,'cancelled_at':NULLABLE_TS,
+    'schedules':arr(SCHEDULE_ITEM, 100),
     'is_primary':B,'currency':enum('VND'),'version':V
 }, OFFER_BASE_REQUIRED)
-OFFER = obj({**OFFER_PUBLIC['properties'],'price_source_note':NULLABLE_TEXT,'status':enum('DRAFT','PUBLISHED','HIDDEN','ARCHIVED')}, OFFER_BASE_REQUIRED)
+OFFER = obj({**OFFER_PUBLIC['properties'],'price_source_note':NULLABLE_TEXT,'status':enum('DRAFT','PUBLISHED','HIDDEN','ARCHIVED','CANCELLED')}, OFFER_BASE_REQUIRED)
 OFFER_CREATE = patch(obj({k:OFFER['properties'][k] for k in (
-    'place_id','type','name','price','price_min','price_max','price_unit','price_status',
-    'price_source_url','price_source_note','price_verified_at','is_primary','currency')}))
+    'place_id','destination_id','type','name','description','price','price_min','price_max','price_unit','price_status',
+    'price_source_url','price_source_note','price_verified_at','source_url','verified_at','lunar_note',
+    'is_primary','currency')}))
+OFFER_CREATE['properties']['schedules'] = arr(SCHEDULE_WRITE, 100)
 OFFER_PATCH = patch(obj({k:OFFER['properties'][k] for k in (
-    'place_id','type','name','price','price_min','price_max','price_unit','price_status',
-    'price_source_url','price_source_note','price_verified_at','is_primary','currency','status')}))
+    'place_id','destination_id','type','name','description','price','price_min','price_max','price_unit','price_status',
+    'price_source_url','price_source_note','price_verified_at','source_url','verified_at','lunar_note','cancel_reason',
+    'is_primary','currency','status')}))
+OFFER_PATCH['properties']['schedules'] = arr(SCHEDULE_WRITE, 100)
+FESTIVAL_PUBLIC = obj({
+    'festival_id':U,'offering_id':U,'place_id':NULLABLE_UUID,'place_name':NULLABLE_TEXT,
+    'destination_id':NULLABLE_UUID,'destination_name':NULLABLE_TEXT,
+    'name':S,'description':{'type':['string','null']},
+    'status':enum('PUBLISHED','CANCELLED'),
+    'source_url':NULLABLE_TEXT,'verified_at':NULLABLE_TS,'lunar_note':NULLABLE_TEXT,
+    'cancel_reason':NULLABLE_TEXT,'cancelled_at':NULLABLE_TS,
+    'price':NULLABLE_PRICE,'price_min':NULLABLE_PRICE,'price_max':NULLABLE_PRICE,
+    'price_unit':PRICE_UNIT,'price_status':PRICE_STATUS,'currency':enum('VND'),
+    'match_confidence':{'type':['string','null'],'enum':['CONFIRMED','NEEDS_VERIFICATION',None]},
+    'schedules':arr(SCHEDULE_ITEM, 100),'version':V
+}, ['festival_id','offering_id','name','status','schedules','version'])
+FESTIVAL_CANCEL = obj({'reason':{'type':'string','minLength':1,'maxLength':1024}}, ['reason'])
+FESTIVAL_CLONE = obj({}, [])
 BUSINESS = obj({'business_id':U,'name':S,'status':enum('PENDING','VERIFIED','SUSPENDED'),'version':V})
 CLAIM = obj({'claim_id':U,'business_id':U,'place_id':U,'owner_user_id':U,'status':enum('PENDING','APPROVED','REJECTED','REVOKED'),'version':V})
 REVIEW = obj({'review_id':U,'user_id':U,'place_id':U,'rating':{'type':'integer','minimum':1,'maximum':5},'content':S,'author_name':{'type':'string','maxLength':120},'media_keys':arr(S),'media':arr(obj({'media_id':U,'url':S})),'status':enum('PENDING','APPROVED','REJECTED','HIDDEN','DELETED'),'version':V}, ['review_id','user_id','place_id','rating','content','media_keys','status','version'])
@@ -262,6 +301,12 @@ for name, model, key in [('geographic-units',GEO,'id'),('destinations',DEST_HTTP
 offering_patch = specs['catalog']['paths']['/api/v1/admin/offerings/{offering_id}']['patch']
 offering_patch['description'] = 'Additive P03/Plan02 revision: optional status and nullable pricing fields (price/price_min/price_max, price_unit, price_status, source URL/note, verified_at, is_primary).'
 op('catalog','/api/v1/places/{place_id}/offerings','get','placeOfferings',response=page(OFFER_PUBLIC),public=True)
+op('catalog','/api/v1/festivals','get','listFestivals',response=page(FESTIVAL_PUBLIC),public=True,queries={'destinationId':U,'geographicUnitId':U,'from':D,'to':D})
+op('catalog','/api/v1/festivals/{festival_id}','get','getFestival',response=FESTIVAL_PUBLIC,public=True)
+op('catalog','/api/v1/places/{place_id}/festivals','get','placeFestivals',response=page(FESTIVAL_PUBLIC),public=True,queries={'from':D,'to':D})
+op('catalog','/api/v1/admin/festivals/{festival_id}/cancel','post','cancelFestival',request=FESTIVAL_CANCEL,response=OFFER,scope='catalog:admin',version=True,idem=True)
+op('catalog','/api/v1/admin/festivals/{festival_id}/schedules/{schedule_id}/cancel','post','cancelFestivalSchedule',request=FESTIVAL_CANCEL,response=OFFER,scope='catalog:admin',version=True,idem=True)
+op('catalog','/api/v1/admin/festivals/{festival_id}/clone-next-year','post','cloneFestivalNextYear',request=FESTIVAL_CLONE,response=OFFER,code=201,scope='catalog:admin',idem=True)
 op('catalog','/api/v1/admin/place-source-refs','get','listPlaceSourceRefs',response=page(PLACE_SOURCE_REF),scope='catalog:admin',queries={'source':S,'externalId':S,'placeId':U,'batchId':S})
 op('catalog','/api/v1/admin/place-source-refs','post','upsertPlaceSourceRef',request=PLACE_SOURCE_REF_WRITE,response=PLACE_SOURCE_REF,code=201,scope='catalog:admin',idem=True)
 crud('catalog','/api/v1/businesses',BUSINESS,'business_id')
