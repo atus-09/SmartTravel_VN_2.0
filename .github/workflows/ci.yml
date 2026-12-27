@@ -49,6 +49,7 @@ jobs:
       - run: npm run test:contracts
       - run: npm run test:b2
       - run: node --test scripts/plan02-golden.test.mjs
+      - run: node --test scripts/location-search-test.mjs
       - run: node scripts/nearby-ranking-test.mjs
       - run: npm run build
       - run: npm audit --omit=dev --audit-level=high
