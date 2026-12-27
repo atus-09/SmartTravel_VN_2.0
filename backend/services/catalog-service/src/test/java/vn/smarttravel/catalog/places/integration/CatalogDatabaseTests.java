@@ -591,4 +591,97 @@ class CatalogDatabaseTests {
             }
         }
     }
+
+    @Test void v13GeographicCodeStatusValidFromAndDestinationAliasesAndStatusToggle() {
+        var taxonomy = context.getBean(TaxonomyRepository.class);
+        var catalogService = new vn.smarttravel.catalog.places.service.CatalogService(places, null, taxonomy);
+
+        // P2-14: Province with valid_from=2026-01-01 rejects ward starting 2025-07-01 (422); patching valid_from fixes it.
+        String provCode = "P" + UUID.randomUUID().toString().substring(0, 6);
+        var prov = taxonomy.create("geographic-units", Map.of(
+                "name", "Tỉnh Hiệu Lực Mẫu",
+                "level", "PROVINCE",
+                "code", provCode,
+                "valid_from", "2026-01-01"
+        ), USER);
+        UUID provId = (UUID) prov.get("geographic_unit_id");
+        assertThat(prov.get("code")).isEqualTo(provCode);
+        assertThat(prov.get("status")).isEqualTo("ACTIVE");
+
+        assertThatThrownBy(() -> taxonomy.create("geographic-units", Map.of(
+                "name", "Phường Hiệu Lực Mẫu",
+                "level", "WARD",
+                "parent_id", provId.toString(),
+                "code", provCode + "-W1",
+                "valid_from", "2025-07-01"
+        ), USER)).isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((org.springframework.web.server.ResponseStatusException) ex).getStatusCode().value()).isEqualTo(422));
+
+        String updatedCode = "Q" + UUID.randomUUID().toString().substring(0, 6);
+        var patchedProv = taxonomy.update("geographic-units", provId, 1L, Map.of(
+                "code", updatedCode,
+                "valid_from", "2025-07-01"
+        ), USER);
+        assertThat(patchedProv.get("code")).isEqualTo(updatedCode);
+        var ward = taxonomy.create("geographic-units", Map.of(
+                "name", "Phường Hiệu Lực Mẫu",
+                "level", "WARD",
+                "parent_id", provId.toString(),
+                "code", updatedCode + "-W1",
+                "valid_from", "2025-07-01"
+        ), USER);
+        UUID wardId = (UUID) ward.get("geographic_unit_id");
+        assertThat(ward.get("unit_type")).isEqualTo("WARD");
+
+        // P2-09: Retired geographic unit hidden from public taxonomy but returned by admin API with status=RETIRED.
+        taxonomy.update("geographic-units", wardId, 1L, Map.of("status", "RETIRED"), USER);
+        assertThat(taxonomy.get("geographic-units", wardId).get("status")).isEqualTo("RETIRED");
+        var adminGeoView = vn.smarttravel.catalog.shared.web.Representations.taxonomy("geographic-units", taxonomy.get("geographic-units", wardId));
+        assertThat(adminGeoView.get("code")).isEqualTo(updatedCode + "-W1");
+        assertThat(adminGeoView.get("status")).isEqualTo("RETIRED");
+        var req = new org.springframework.mock.web.MockHttpServletRequest("GET", "/api/v1/geographic-units");
+        req.setParameter("limit", "100");
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(new org.springframework.web.context.request.ServletRequestAttributes(req));
+        try {
+            @SuppressWarnings("unchecked")
+            var pubPage = (Map<String, Object>) catalogService.publicTaxonomy("geographic-units");
+            @SuppressWarnings("unchecked")
+            var pubItems = (List<Map<String, Object>>) pubPage.get("items");
+            assertThat(pubItems).noneSatisfy(r -> assertThat(r.get("id")).isEqualTo(wardId));
+            assertThat(pubItems).anySatisfy(r -> {
+                assertThat(r.get("id")).isEqualTo(provId);
+                assertThat(r.get("code")).isEqualTo(updatedCode);
+                assertThat(r.get("status")).isEqualTo("ACTIVE");
+            });
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+        }
+
+        // P2-13: Destination aliases persisted and PATCH status=HIDDEN -> PUBLISHED preserves ID and emits event.
+        var dest = taxonomy.create("destinations", Map.of(
+                "name", "Trung tâm Quận 1 Mẫu",
+                "geographic_unit_ids", List.of(provId.toString()),
+                "aliases", List.of("Quận 1 mẫu", "Q1 mẫu")
+        ), USER);
+        UUID destId = (UUID) dest.get("destination_id");
+        assertThat((List<String>) dest.get("aliases")).containsExactlyInAnyOrder("Quận 1 mẫu", "Q1 mẫu");
+        var destRep = vn.smarttravel.catalog.shared.web.Representations.taxonomy("destinations", dest);
+        assertThat(destRep.get("status")).isEqualTo("ACTIVE");
+        assertThat((List<String>) destRep.get("aliases")).containsExactlyInAnyOrder("Quận 1 mẫu", "Q1 mẫu");
+
+        taxonomy.update("destinations", destId, 1L, Map.of("status", "HIDDEN"), USER);
+        assertThat(taxonomy.get("destinations", destId).get("status")).isEqualTo("HIDDEN");
+        assertThat(vn.smarttravel.catalog.shared.web.Representations.taxonomy("destinations", taxonomy.get("destinations", destId)).get("status")).isEqualTo("INACTIVE");
+
+        taxonomy.update("destinations", destId, 2L, Map.of("status", "PUBLISHED", "aliases", List.of("Quận 1 mới")), USER);
+        var republished = taxonomy.get("destinations", destId);
+        assertThat(republished.get("destination_id")).isEqualTo(destId);
+        assertThat(republished.get("status")).isEqualTo("PUBLISHED");
+        assertThat((List<String>) republished.get("aliases")).containsExactly("Quận 1 mới");
+
+        assertThat(db.queryForObject(
+                "SELECT count(*) FROM catalog.outbox_events WHERE event_type='catalog.destination.changed.v1' AND aggregate_id=?",
+                Integer.class, destId.toString()
+        )).isEqualTo(3);
+    }
 }

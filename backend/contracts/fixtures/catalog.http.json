@@ -474,11 +474,15 @@
         {
           "id": "00000000-0000-4000-8000-000000000001",
           "name": "synthetic",
+          "code": "synthetic",
           "parent_id": null,
           "level": "COUNTRY",
           "aliases": [
             "synthetic"
           ],
+          "status": "ACTIVE",
+          "valid_from": "2026-10-08",
+          "valid_to": null,
           "version": 1
         }
       ],
@@ -497,20 +501,28 @@
     },
     "request": {
       "name": "synthetic",
-      "parent_id": null,
-      "level": "COUNTRY",
-      "aliases": [
-        "synthetic"
-      ]
-    },
-    "response": {
-      "id": "00000000-0000-4000-8000-000000000001",
-      "name": "synthetic",
+      "code": "synthetic",
       "parent_id": null,
       "level": "COUNTRY",
       "aliases": [
         "synthetic"
       ],
+      "status": "ACTIVE",
+      "valid_from": "2026-10-08",
+      "valid_to": null
+    },
+    "response": {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "name": "synthetic",
+      "code": "synthetic",
+      "parent_id": null,
+      "level": "COUNTRY",
+      "aliases": [
+        "synthetic"
+      ],
+      "status": "ACTIVE",
+      "valid_from": "2026-10-08",
+      "valid_to": null,
       "version": 1
     }
   },
@@ -525,11 +537,15 @@
     "response": {
       "id": "00000000-0000-4000-8000-000000000001",
       "name": "synthetic",
+      "code": "synthetic",
       "parent_id": null,
       "level": "COUNTRY",
       "aliases": [
         "synthetic"
       ],
+      "status": "ACTIVE",
+      "valid_from": "2026-10-08",
+      "valid_to": null,
       "version": 1
     }
   },
@@ -543,20 +559,28 @@
     },
     "request": {
       "name": "synthetic",
-      "parent_id": null,
-      "level": "COUNTRY",
-      "aliases": [
-        "synthetic"
-      ]
-    },
-    "response": {
-      "id": "00000000-0000-4000-8000-000000000001",
-      "name": "synthetic",
+      "code": "synthetic",
       "parent_id": null,
       "level": "COUNTRY",
       "aliases": [
         "synthetic"
       ],
+      "status": "ACTIVE",
+      "valid_from": "2026-10-08",
+      "valid_to": null
+    },
+    "response": {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "name": "synthetic",
+      "code": "synthetic",
+      "parent_id": null,
+      "level": "COUNTRY",
+      "aliases": [
+        "synthetic"
+      ],
+      "status": "ACTIVE",
+      "valid_from": "2026-10-08",
+      "valid_to": null,
       "version": 1
     }
   },
@@ -582,11 +606,15 @@
         {
           "id": "00000000-0000-4000-8000-000000000001",
           "name": "synthetic",
+          "code": "synthetic",
           "parent_id": null,
           "level": "COUNTRY",
           "aliases": [
             "synthetic"
           ],
+          "status": "ACTIVE",
+          "valid_from": "2026-10-08",
+          "valid_to": null,
           "version": 1
         }
       ],
@@ -612,7 +640,10 @@
           "geographic_unit_ids": [
             "00000000-0000-4000-8000-000000000001"
           ],
-          "version": 1
+          "version": 1,
+          "aliases": [
+            "synthetic"
+          ]
         }
       ],
       "next_cursor": null,
@@ -632,7 +663,11 @@
       "name": "synthetic",
       "geographic_unit_ids": [
         "00000000-0000-4000-8000-000000000001"
-      ]
+      ],
+      "aliases": [
+        "synthetic"
+      ],
+      "status": "DRAFT"
     },
     "response": {
       "destination_id": "00000000-0000-4000-8000-000000000001",
@@ -641,7 +676,10 @@
       "geographic_unit_ids": [
         "00000000-0000-4000-8000-000000000001"
       ],
-      "version": 1
+      "version": 1,
+      "aliases": [
+        "synthetic"
+      ]
     }
   },
   "catalog_api_v1_admin_destinations_get": {
@@ -659,7 +697,10 @@
       "geographic_unit_ids": [
         "00000000-0000-4000-8000-000000000001"
       ],
-      "version": 1
+      "version": 1,
+      "aliases": [
+        "synthetic"
+      ]
     }
   },
   "catalog_api_v1_admin_destinations_update": {
@@ -674,7 +715,11 @@
       "name": "synthetic",
       "geographic_unit_ids": [
         "00000000-0000-4000-8000-000000000001"
-      ]
+      ],
+      "aliases": [
+        "synthetic"
+      ],
+      "status": "DRAFT"
     },
     "response": {
       "destination_id": "00000000-0000-4000-8000-000000000001",
@@ -683,7 +728,10 @@
       "geographic_unit_ids": [
         "00000000-0000-4000-8000-000000000001"
       ],
-      "version": 1
+      "version": 1,
+      "aliases": [
+        "synthetic"
+      ]
     }
   },
   "catalog_api_v1_admin_destinations_delete": {
@@ -712,7 +760,10 @@
           "geographic_unit_ids": [
             "00000000-0000-4000-8000-000000000001"
           ],
-          "version": 1
+          "version": 1,
+          "aliases": [
+            "synthetic"
+          ]
         }
       ],
       "next_cursor": null,

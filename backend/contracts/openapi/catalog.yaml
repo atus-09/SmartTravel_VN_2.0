@@ -6640,6 +6640,11 @@
                             "minLength": 1,
                             "maxLength": 1024
                           },
+                          "code": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
                           "parent_id": {
                             "type": [
                               "string",
@@ -6664,6 +6669,24 @@
                               "maxLength": 1024
                             },
                             "maxItems": 100
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "ACTIVE",
+                              "RETIRED"
+                            ]
+                          },
+                          "valid_from": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "valid_to": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date"
                           },
                           "version": {
                             "type": "integer",
@@ -7278,6 +7301,11 @@
                       "minLength": 1,
                       "maxLength": 1024
                     },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
                     "parent_id": {
                       "type": [
                         "string",
@@ -7302,6 +7330,24 @@
                         "maxLength": 1024
                       },
                       "maxItems": 100
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "ACTIVE",
+                        "RETIRED"
+                      ]
+                    },
+                    "valid_from": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "valid_to": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date"
                     },
                     "version": {
                       "type": "integer",
@@ -7856,6 +7902,11 @@
                     "minLength": 1,
                     "maxLength": 1024
                   },
+                  "code": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
                   "parent_id": {
                     "type": [
                       "string",
@@ -7880,6 +7931,24 @@
                       "maxLength": 1024
                     },
                     "maxItems": 100
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "ACTIVE",
+                      "RETIRED"
+                    ]
+                  },
+                  "valid_from": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "valid_to": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date"
                   }
                 },
                 "required": [],
@@ -7937,6 +8006,11 @@
                       "minLength": 1,
                       "maxLength": 1024
                     },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
                     "parent_id": {
                       "type": [
                         "string",
@@ -7961,6 +8035,24 @@
                         "maxLength": 1024
                       },
                       "maxItems": 100
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "ACTIVE",
+                        "RETIRED"
+                      ]
+                    },
+                    "valid_from": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "valid_to": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date"
                     },
                     "version": {
                       "type": "integer",
@@ -8569,6 +8661,11 @@
                       "minLength": 1,
                       "maxLength": 1024
                     },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
                     "parent_id": {
                       "type": [
                         "string",
@@ -8593,6 +8690,24 @@
                         "maxLength": 1024
                       },
                       "maxItems": 100
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "ACTIVE",
+                        "RETIRED"
+                      ]
+                    },
+                    "valid_from": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "valid_to": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date"
                     },
                     "version": {
                       "type": "integer",
@@ -9147,6 +9262,11 @@
                     "minLength": 1,
                     "maxLength": 1024
                   },
+                  "code": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
                   "parent_id": {
                     "type": [
                       "string",
@@ -9171,6 +9291,24 @@
                       "maxLength": 1024
                     },
                     "maxItems": 100
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "ACTIVE",
+                      "RETIRED"
+                    ]
+                  },
+                  "valid_from": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "valid_to": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date"
                   }
                 },
                 "required": [],
@@ -9817,6 +9955,11 @@
                             "minLength": 1,
                             "maxLength": 1024
                           },
+                          "code": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
                           "parent_id": {
                             "type": [
                               "string",
@@ -9841,6 +9984,24 @@
                               "maxLength": 1024
                             },
                             "maxItems": 100
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "ACTIVE",
+                              "RETIRED"
+                            ]
+                          },
+                          "valid_from": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "valid_to": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date"
                           },
                           "version": {
                             "type": "integer",
@@ -10491,6 +10652,15 @@
                           "version": {
                             "type": "integer",
                             "minimum": 1
+                          },
+                          "aliases": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 1024
+                            },
+                            "maxItems": 100
                           }
                         },
                         "required": [
@@ -11118,6 +11288,15 @@
                     "version": {
                       "type": "integer",
                       "minimum": 1
+                    },
+                    "aliases": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1024
+                      },
+                      "maxItems": 100
                     }
                   },
                   "required": [
@@ -11674,6 +11853,24 @@
                       "format": "uuid"
                     },
                     "maxItems": 100
+                  },
+                  "aliases": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 1024
+                    },
+                    "maxItems": 100
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "DRAFT",
+                      "PUBLISHED",
+                      "HIDDEN",
+                      "ARCHIVED"
+                    ]
                   }
                 },
                 "required": [],
@@ -11749,6 +11946,15 @@
                     "version": {
                       "type": "integer",
                       "minimum": 1
+                    },
+                    "aliases": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1024
+                      },
+                      "maxItems": 100
                     }
                   },
                   "required": [
@@ -12370,6 +12576,15 @@
                     "version": {
                       "type": "integer",
                       "minimum": 1
+                    },
+                    "aliases": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1024
+                      },
+                      "maxItems": 100
                     }
                   },
                   "required": [
@@ -12926,6 +13141,24 @@
                       "format": "uuid"
                     },
                     "maxItems": 100
+                  },
+                  "aliases": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 1024
+                    },
+                    "maxItems": 100
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "DRAFT",
+                      "PUBLISHED",
+                      "HIDDEN",
+                      "ARCHIVED"
+                    ]
                   }
                 },
                 "required": [],
@@ -13590,6 +13823,15 @@
                           "version": {
                             "type": "integer",
                             "minimum": 1
+                          },
+                          "aliases": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 1024
+                            },
+                            "maxItems": 100
                           }
                         },
                         "required": [
