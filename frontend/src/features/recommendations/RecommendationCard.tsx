@@ -4,7 +4,7 @@ import type { Resource } from '../../shared/api';
 import { cn } from '../../shared/lib/cn';
 import { Badge, Button, Icon } from '../../shared/ui';
 import { placeImageCandidates } from '../places/media';
-import { formatPriceUnitLabel } from './categoryGroups';
+import { formatPlacePriceDisplay } from '../../shared/pricing/priceOverlap';
 import type { RankedRecommendation } from './recommendation-engine';
 
 export type RecommendationCardVariant = 'catalog' | 'lead' | 'featured' | 'dispatch' | 'compact';
@@ -71,22 +71,17 @@ export function RecommendationCard({
         : `${item.distanceKm.toFixed(1)} km away (straight-line)`
       : '';
 
-  const priceLabel = (() => {
-    const min = item.minPrice;
-    const max = item.maxPrice;
-    if (min === null && max === null) return text('Chưa cập nhật giá', 'Price not updated');
-    const base = min ?? max ?? 0;
-    if (base === 0 && (max === null || max === 0)) return text('Miễn phí', 'Free');
-    const unitLabel = formatPriceUnitLabel(item.priceUnit, locale);
-    if (unitLabel) {
-      if (locale === 'vi' && item.currency === 'VND') {
-        return `${base.toLocaleString('vi-VN')} ${unitLabel}`;
-      }
-      return `${formatCurrency(base, item.currency)}${unitLabel}`;
-    }
-    // Known price without price_unit: show raw amount and never invent a unit.
-    return formatCurrency(base, item.currency);
-  })();
+  const priceLabel = formatPlacePriceDisplay(
+    {
+      price_min: item.minPrice,
+      price_max: item.maxPrice,
+      price_unit: item.priceUnit,
+      price_status: item.place.price_status,
+      currency: item.currency,
+    },
+    locale,
+    formatCurrency,
+  );
 
   const handleImageError = () => {
     setImageIndex(current => (current + 1 < candidates.length ? current + 1 : candidates.length));

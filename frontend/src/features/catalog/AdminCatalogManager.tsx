@@ -62,7 +62,13 @@ const definitions: Record<string, { labelVi: string; labelEn: string; id: string
       { key: 'amenity_ids', labelVi: 'Tiện ích', labelEn: 'Amenities', kind: 'reference', source: 'amenities', multiple: true },
       { key: 'geographic_unit_id', labelVi: 'Đơn vị hành chính', labelEn: 'Geographic unit', kind: 'reference', source: 'geographic-units' },
       { key: 'destination_ids', labelVi: 'Điểm đến', labelEn: 'Destinations', kind: 'reference', source: 'destinations', multiple: true },
-      { key: 'price', labelVi: 'Giá (VND; để trống nếu chưa biết)', labelEn: 'Price (VND; blank if unknown)', kind: 'number', min: 0 },
+      { key: 'price_min', labelVi: 'Giá từ (VND)', labelEn: 'Price min (VND)', kind: 'number', min: 0 },
+      { key: 'price_max', labelVi: 'Giá đến (VND)', labelEn: 'Price max (VND)', kind: 'number', min: 0 },
+      { key: 'price_unit', labelVi: 'Đơn vị giá', labelEn: 'Price unit', options: ['PER_ITEM', 'PER_PERSON', 'PER_TICKET', 'PER_VISIT', 'PER_NIGHT'] },
+      { key: 'price_status', labelVi: 'Trạng thái giá', labelEn: 'Price status', options: ['UNKNOWN', 'FREE', 'VERIFIED'] },
+      { key: 'price_source_url', labelVi: 'URL nguồn giá (công khai)', labelEn: 'Price source URL (public)' },
+      { key: 'price_source_note', labelVi: 'Ghi chú nguồn giá (chỉ admin)', labelEn: 'Price source note (admin only)' },
+      { key: 'price_verified_at', labelVi: 'Ngày kiểm giá (ISO-8601)', labelEn: 'Price verified at (ISO-8601)' },
       { key: 'media_keys', labelVi: 'Mã tài nguyên ảnh đã duyệt (mỗi dòng một mã)', labelEn: 'Approved media keys (one per line)', kind: 'list' },
     ],
   },
@@ -121,7 +127,14 @@ const definitions: Record<string, { labelVi: string; labelEn: string; id: string
       { key: 'name', labelVi: 'Tên dịch vụ', labelEn: 'Offering name' },
       { key: 'place_id', labelVi: 'Địa điểm', labelEn: 'Place', kind: 'reference', source: 'places' },
       { key: 'type', labelVi: 'Loại dịch vụ', labelEn: 'Type', options: ['SERVICE', 'TOUR', 'EVENT', 'ACTIVITY', 'EXPERIENCE'] },
-      { key: 'price', labelVi: 'Giá (VND)', labelEn: 'Price (VND)', kind: 'number', min: 0 },
+      { key: 'price_min', labelVi: 'Giá từ (VND)', labelEn: 'Price min (VND)', kind: 'number', min: 0 },
+      { key: 'price_max', labelVi: 'Giá đến (VND)', labelEn: 'Price max (VND)', kind: 'number', min: 0 },
+      { key: 'price_unit', labelVi: 'Đơn vị giá', labelEn: 'Price unit', options: ['PER_ITEM', 'PER_PERSON', 'PER_TICKET', 'PER_VISIT', 'PER_NIGHT'] },
+      { key: 'price_status', labelVi: 'Trạng thái giá', labelEn: 'Price status', options: ['UNKNOWN', 'FREE', 'VERIFIED'] },
+      { key: 'price_source_url', labelVi: 'URL nguồn giá (công khai)', labelEn: 'Price source URL (public)' },
+      { key: 'price_source_note', labelVi: 'Ghi chú nguồn giá (chỉ admin)', labelEn: 'Price source note (admin only)' },
+      { key: 'price_verified_at', labelVi: 'Ngày kiểm giá (ISO-8601)', labelEn: 'Price verified at (ISO-8601)' },
+      { key: 'is_primary', labelVi: 'Dịch vụ đại diện giá địa điểm (chỉ PUBLISHED khác EVENT)', labelEn: 'Primary place price offering (PUBLISHED non-EVENT)', kind: 'boolean' },
     ],
   },
 };
@@ -206,11 +219,16 @@ export function AdminCatalogManager({ travel }: { travel: TravelClient }) {
     event.preventDefault();
     await run(async () => {
       const body: Resource = {};
+      const nullablePriceFields = new Set(['price_min', 'price_max', 'price_unit', 'price_source_url', 'price_source_note', 'price_verified_at']);
       for (const field of definition.fields) {
         const value = values[field.key];
-        if (value !== undefined && value !== '') body[field.key] = value;
-        else if (field.key === 'price' && kind === 'places') body.price = null;
-        else if (field.key === 'parent_id') body.parent_id = null;
+        if (value !== undefined && value !== '' && value !== null) {
+          body[field.key] = value;
+        } else if ((kind === 'places' || kind === 'offerings') && nullablePriceFields.has(field.key) && selected) {
+          body[field.key] = null;
+        } else if (field.key === 'parent_id') {
+          body.parent_id = null;
+        }
       }
       if (kind === 'places' || kind === 'offerings') body.currency = 'VND';
       if (selected) {
@@ -479,10 +497,22 @@ export function AdminCatalogManager({ travel }: { travel: TravelClient }) {
               }
 
               if (field.kind === 'boolean') {
+                const isPrimaryBlocked =
+                  kind === 'offerings' &&
+                  field.key === 'is_primary' &&
+                  (String(values.type ?? '').toUpperCase() === 'EVENT' ||
+                    (selected ? String(values.status ?? '').toUpperCase() !== 'PUBLISHED' : true));
                 return (
-                  <label key={field.key} className="flex min-h-11 cursor-pointer items-center gap-3 text-[14px] font-medium">
+                  <label
+                    key={field.key}
+                    className={cn(
+                      'flex min-h-11 items-center gap-3 text-[14px] font-medium',
+                      isPrimaryBlocked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
+                    )}
+                  >
                     <Checkbox
                       checked={Boolean(values[field.key])}
+                      disabled={isPrimaryBlocked}
                       onCheckedChange={val => setValues(v => ({ ...v, [field.key]: val === true }))}
                     />
                     <span>{fieldLabel}</span>

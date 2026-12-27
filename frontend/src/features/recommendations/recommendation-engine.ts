@@ -1,4 +1,5 @@
 import type { Resource } from '../../shared/api';
+import { normalizePriceUnit, placeMatchesPriceCriteria } from '../../shared/pricing/priceOverlap';
 import type { AppLocale } from '../../app/providers/AppPreferences';
 import { validCoordinates } from '../places/InteractiveMap';
 import { placeIdOf } from '../places/media';
@@ -537,7 +538,7 @@ export function rankAndFilterPlaces(params: {
       if (!tokens.every(token => searchable.includes(token))) continue;
     }
 
-    // Hard Filter 3: Budget (keep null price distinct from 0₫ and respect price_unit when present)
+    // Hard Filter 3: Budget OVERLAP (P3-1: UNKNOWN != 0, separate entries never cross-join)
     const rawMinPrice = place.price_min ?? place.price;
     const minPrice = rawMinPrice === null || rawMinPrice === undefined || rawMinPrice === '' || !Number.isFinite(Number(rawMinPrice))
       ? null : Number(rawMinPrice);
@@ -547,13 +548,15 @@ export function rankAndFilterPlaces(params: {
     const priceUnit = typeof place.price_unit === 'string' && place.price_unit.trim() ? place.price_unit.trim() : null;
 
     if (hasBudgetFilter) {
-      if (params.budgetBasis && place.price_basis && place.price_basis !== params.budgetBasis) continue;
-      if (params.budgetBasis && priceUnit && priceUnit !== params.budgetBasis) continue;
-      if (place.currency && place.currency !== 'VND') continue;
-      const effectivePrice = minPrice ?? maxPrice;
-      if (effectivePrice === null) continue;
-      if (parsedMin !== undefined && Number.isFinite(parsedMin) && effectivePrice < parsedMin) continue;
-      if (parsedMax !== undefined && Number.isFinite(parsedMax) && effectivePrice > parsedMax) continue;
+      const requestedFree = filters.budgetTier === 'FREE';
+      if (!placeMatchesPriceCriteria(place, {
+        minPrice: parsedMin !== undefined && Number.isFinite(parsedMin) ? parsedMin : null,
+        maxPrice: parsedMax !== undefined && Number.isFinite(parsedMax) ? parsedMax : null,
+        priceUnit: normalizePriceUnit(params.budgetBasis),
+        freeOnly: requestedFree,
+        includeUnknownPrice: false,
+        currency: 'VND',
+      })) continue;
     }
 
     // Hard Filter 4: Minimum Rating (unified 3.0+, 3.5+, 4.0+, 4.5+)

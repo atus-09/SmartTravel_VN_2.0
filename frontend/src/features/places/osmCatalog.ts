@@ -1,4 +1,5 @@
 import type { Resource } from '../../shared/api';
+import { normalizePriceUnit, placeMatchesPriceCriteria } from '../../shared/pricing/priceOverlap';
 
 function normalize(value: string): string {
   return value
@@ -547,13 +548,19 @@ export function filterPlacesLocally(
       );
       if (!haystack.includes(qNorm)) return false;
     }
-    const rawPrice = p.price_min ?? p.price;
-    const hasPrice = rawPrice !== null && rawPrice !== undefined && rawPrice !== '' && Number.isFinite(Number(rawPrice));
-    if (minPrice !== null && Number.isFinite(minPrice)) {
-      if (!hasPrice || Number(rawPrice) < minPrice) return false;
-    }
-    if (maxPrice !== null && Number.isFinite(maxPrice)) {
-      if (!hasPrice || Number(rawPrice) > maxPrice) return false;
+    const hasPriceQuery = (minPrice !== null && Number.isFinite(minPrice))
+      || (maxPrice !== null && Number.isFinite(maxPrice))
+      || Boolean(f.priceUnit)
+      || f.freeOnly === 'true';
+    if (hasPriceQuery) {
+      if (!placeMatchesPriceCriteria(p, {
+        minPrice: minPrice !== null && Number.isFinite(minPrice) ? minPrice : null,
+        maxPrice: maxPrice !== null && Number.isFinite(maxPrice) ? maxPrice : null,
+        priceUnit: normalizePriceUnit(f.priceUnit),
+        freeOnly: f.freeOnly === 'true',
+        includeUnknownPrice: f.includeUnknownPrice === 'true',
+        currency: 'VND',
+      })) return false;
     }
     if (minRating !== null && Number.isFinite(minRating)) {
       const rating = Number(p.rating_avg ?? 0);
