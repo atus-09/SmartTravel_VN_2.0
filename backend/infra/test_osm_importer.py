@@ -471,6 +471,76 @@ class TestOsmImporter(unittest.TestCase):
             self.assertNotIn('price_unit', patch_dup)
             self.assertNotIn('suggested_price_unit', patch_dup)
 
+    def test_cmd_import_resolves_province_by_code_or_alias_and_never_autocreates(self) -> None:
+        geos = [
+            {'id': 'geo-vn', 'level': 'COUNTRY', 'code': 'VN', 'name': 'Việt Nam', 'parent_id': None, 'aliases': []},
+            {'id': 'geo-hn', 'level': 'PROVINCE', 'code': '01', 'name': 'Hà Nội', 'parent_id': 'geo-vn', 'aliases': []},
+            {'id': 'geo-dn', 'level': 'PROVINCE', 'code': '48', 'name': 'Đà Nẵng', 'parent_id': 'geo-vn', 'aliases': ['Quảng Nam']},
+            {'id': 'geo-hue-dist', 'level': 'DISTRICT', 'code': 'D-HUE', 'name': 'Huế', 'parent_id': 'geo-vn', 'aliases': []},
+            {'id': 'geo-hue-prov', 'level': 'PROVINCE', 'code': '46', 'name': 'Huế', 'parent_id': 'geo-vn', 'aliases': ['Thừa Thiên Huế']},
+        ]
+        # By official code (even if name differs slightly)
+        self.assertEqual(imp.resolve_province_id(geos, 'geo-vn', 'TP. Hà Nội', province_code='01'), 'geo-hn')
+        # By legacy V4 code alias
+        self.assertEqual(imp.resolve_province_id(geos, 'geo-vn', 'Unknown', province_code='DNG'), 'geo-dn')
+        # By province alias
+        self.assertEqual(imp.resolve_province_id(geos, 'geo-vn', 'Quảng Nam'), 'geo-dn')
+        # Must match PROVINCE level, not DISTRICT
+        self.assertEqual(imp.resolve_province_id(geos, 'geo-vn', 'Huế'), 'geo-hue-prov')
+        # Unrecognized spelling returns None
+        self.assertIsNone(imp.resolve_province_id(geos, 'geo-vn', 'Tỉnh Không Tồn Tại'))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            in_file = Path(tmp) / 'unknown_prov.json'
+            in_file.write_text(json.dumps([{
+                'place_id': 'pid-bad-prov',
+                'external_id': 'osm:node:9999',
+                'name': 'Điểm Tỉnh Lạ',
+                'category_name': 'Cà phê',
+                'province': 'Tỉnh Không Tồn Tại',
+                'country': 'Việt Nam',
+                'latitude': 10.77,
+                'longitude': 106.7,
+                'price': None,
+                'opening_hours': [],
+            }]), encoding='utf-8')
+            geo_posts: list[dict[str, object]] = []
+            place_posts: list[dict[str, object]] = []
+
+            def fake_gw_call(_session, _gw, _service, path, method='GET', body=None, token=None, version=None):
+                base_path = path.split('?', 1)[0]
+                if base_path == '/admin/categories' and method == 'GET':
+                    return 200, {'items': [{'category_id': 'cat-cafe', 'code': 'cafe', 'name': 'Cà phê'}], 'next_cursor': None}
+                if base_path == '/admin/categories' and method == 'POST':
+                    return 201, {'category_id': f"cat-{(body or {}).get('code', 'x')}", **(body or {})}
+                if base_path == '/admin/geographic-units' and method == 'GET':
+                    return 200, {'items': geos, 'next_cursor': None}
+                if base_path == '/admin/geographic-units' and method == 'POST':
+                    geo_posts.append(dict(body or {}))
+                    return 201, {'id': 'should-not-happen'}
+                if base_path == '/admin/places' and method == 'GET':
+                    return 200, {'items': [], 'next_cursor': None}
+                if base_path == '/admin/places' and method == 'POST':
+                    place_posts.append(dict(body or {}))
+                    return 201, {'place_id': 'should-not-happen', 'version': 1}
+                raise AssertionError(f'Unexpected call: {method} {path}')
+
+            args = argparse.Namespace(
+                input=str(in_file),
+                gateway='http://127.0.0.1:59999',
+                admin_email='admin@example.invalid',
+                admin_password='synthetic-password',
+                replace_legacy_demo=False,
+                skip_media=True,
+                dry_run=False,
+            )
+            with patch('osm_importer.admin_login', return_value='synthetic-token'), \
+                 patch('osm_importer.gw_call', side_effect=fake_gw_call):
+                rc = imp.cmd_import(args, session=MagicMock())
+            self.assertEqual(rc, 1)
+            self.assertEqual(geo_posts, [], 'cmd_import must never auto-POST a new province')
+            self.assertEqual(place_posts, [], 'Record with unresolved province must be skipped')
+
 
 if __name__ == '__main__':
     unittest.main()
