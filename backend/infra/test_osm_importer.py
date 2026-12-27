@@ -417,6 +417,10 @@ class TestOsmImporter(unittest.TestCase):
                         {'geographic_unit_id': 'geo-vn', 'level': 'COUNTRY', 'name': 'Việt Nam'},
                         {'geographic_unit_id': 'geo-hn', 'level': 'PROVINCE', 'name': 'Hà Nội'},
                     ], 'next_cursor': None}
+                if base_path == '/admin/place-source-refs' and method == 'GET':
+                    return 200, {'items': [{'source': 'geofabrik-osm', 'external_id': 'osm:node:1003', 'place_id': 'pid-dup'}], 'next_cursor': None}
+                if base_path == '/admin/place-source-refs' and method == 'POST':
+                    return 201, {**(body or {}), 'source_ref_id': 'ref-new'}
                 if base_path == '/admin/places' and method == 'GET':
                     return 200, {'items': [{
                         'place_id': 'pid-dup',
@@ -518,6 +522,8 @@ class TestOsmImporter(unittest.TestCase):
                 if base_path == '/admin/geographic-units' and method == 'POST':
                     geo_posts.append(dict(body or {}))
                     return 201, {'id': 'should-not-happen'}
+                if base_path == '/admin/place-source-refs' and method == 'GET':
+                    return 200, {'items': [], 'next_cursor': None}
                 if base_path == '/admin/places' and method == 'GET':
                     return 200, {'items': [], 'next_cursor': None}
                 if base_path == '/admin/places' and method == 'POST':
@@ -540,6 +546,187 @@ class TestOsmImporter(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertEqual(geo_posts, [], 'cmd_import must never auto-POST a new province')
             self.assertEqual(place_posts, [], 'Record with unresolved province must be skipped')
+
+    def test_phase5_ward_scope_includes_thu_duc_q2_q9_and_excludes_neighbors(self) -> None:
+        cands = [
+            {'name': 'Suối Tiên (Q9)', 'ward_code': '26815', 'ward_name': 'Phường Tân Phú'},
+            {'name': 'Thảo Điền (Q2)', 'ward_code': '27091', 'ward_name': 'Phường Thảo Điền'},
+            {'name': 'Linh Trung (Thủ Đức)', 'ward_code': '26800', 'ward_name': 'Phường Linh Trung'},
+            {'name': 'Chùa Châu Thới (Dĩ An)', 'ward_code': '25945', 'ward_name': 'Phường Bình Thắng'},
+            {'name': 'Landmark 81 (Bình Thạnh)', 'ward_code': '26911', 'ward_name': 'Phường 22'},
+            {'name': 'Thuận An Spot', 'ward_code': '25960', 'ward_name': 'Phường Lái Thiêu'},
+            {'name': 'Biên Hòa Spot', 'ward_code': '25700', 'ward_name': 'Phường Quang Vinh'},
+        ]
+        filtered = imp.filter_candidates_by_ward_scope(
+            cands,
+            allowed_ward_codes={'26815', '27091', '26800', '25945'},
+            allowed_ward_names=set(),
+        )
+        names = [c['name'] for c in filtered]
+        self.assertEqual(names, ['Suối Tiên (Q9)', 'Thảo Điền (Q2)', 'Linh Trung (Thủ Đức)', 'Chùa Châu Thới (Dĩ An)'])
+        self.assertEqual(imp.THU_DUC_LEGACY_AREAS, ('Thủ Đức', 'Quận 2', 'Quận 9'))
+
+    def test_phase5_same_name_branches_manual_review_and_safe_patch(self) -> None:
+        existing = [{
+            'place_id': 'pid-branch-1',
+            'name': 'Cà phê Sân Vườn',
+            'name_en': 'Garden Cafe',
+            'description': 'Mô tả đã duyệt',
+            'address': '10 Võ Văn Ngân',
+            'latitude': 10.8500,
+            'longitude': 106.7500,
+            'opening_hours': [{'weekday': 1, 'open': '07:00', 'close': '22:00', 'overnight': False}],
+            'price_min': 35000,
+            'price_unit': 'PER_ITEM',
+            'price_status': 'VERIFIED',
+        }]
+        # P5-03: same name 50m away with DIFFERENT external_id NOT in source_ref_map -> manual_review, never auto-merge!
+        kind, matched = imp.classify_import_match(
+            {'external_id': 'osm:node:222', 'name': 'Cà phê Sân Vườn', 'latitude': 10.8504, 'longitude': 106.7501},
+            'geofabrik-osm',
+            {('geofabrik-osm', 'osm:node:111'): 'pid-branch-1'},
+            existing,
+        )
+        self.assertEqual(kind, 'manual_review')
+        self.assertEqual(matched['place_id'], 'pid-branch-1')
+
+        # P5-02: exact (source, external_id) matches deterministically even if name changed
+        kind2, matched2 = imp.classify_import_match(
+            {'external_id': 'osm:node:111', 'name': 'Cà phê Đổi Tên', 'latitude': 10.8500, 'longitude': 106.7500},
+            'geofabrik-osm',
+            {('geofabrik-osm', 'osm:node:111'): 'pid-branch-1'},
+            existing,
+        )
+        self.assertEqual(kind2, 'matched_source_ref')
+        self.assertEqual(matched2['place_id'], 'pid-branch-1')
+
+        # P5-04: build_safe_patch never overwrites approved non-empty fields or VERIFIED prices
+        patch = imp.build_safe_patch(existing[0], {
+            'description': '',
+            'opening_hours': [],
+            'name_en': '',
+            'address': '',
+            'price_unit': 'PER_PERSON',
+            'price_max': 90000,
+        })
+        self.assertEqual(patch, {})
+
+    def test_phase5_idempotent_reimport_media_license_and_backfill_refs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            img_file = tmp_path / 'sample.jpg'
+            img_file.write_bytes(b'jpeg-bytes')
+            in_file = tmp_path / 'batch5a.json'
+            report1 = tmp_path / 'report1.json'
+            report2 = tmp_path / 'report2.json'
+            backup_dir = tmp_path / 'backups'
+            in_file.write_text(json.dumps([{
+                'place_id': 'unused-local-id',
+                'external_id': 'osm:node:50001',
+                'name': 'Đình Cổ Thủ Đức',
+                'category_name': 'Danh lam thắng cảnh',
+                'province': 'Thành phố Hồ Chí Minh',
+                'country': 'Việt Nam',
+                'latitude': 10.85,
+                'longitude': 106.76,
+                'price': None,
+                'opening_hours': [],
+                'image': {
+                    'local_jpeg': str(img_file),
+                    'author': 'Local Photographer',
+                    'license': 'CC-BY-SA-4.0',
+                    'source_page_url': 'https://commons.wikimedia.org/wiki/File:DinhCo.jpg',
+                },
+            }]), encoding='utf-8')
+
+            db_places: list[dict[str, object]] = []
+            db_refs: list[dict[str, object]] = []
+            uploaded_media_data: list[dict[str, str]] = []
+
+            def fake_gw_call(_session, _gw, _service, path, method='GET', body=None, token=None, version=None):
+                base_path = path.split('?', 1)[0]
+                if base_path == '/admin/categories' and method == 'GET':
+                    return 200, {'items': [{'category_id': 'cat-scenic', 'code': 'scenic', 'name': 'Danh lam thắng cảnh'}], 'next_cursor': None}
+                if base_path == '/admin/categories' and method == 'POST':
+                    return 201, {'category_id': f"cat-{(body or {}).get('code', 'x')}", **(body or {})}
+                if base_path == '/admin/geographic-units' and method == 'GET':
+                    return 200, {'items': [
+                        {'geographic_unit_id': 'geo-vn', 'level': 'COUNTRY', 'code': 'VN', 'name': 'Việt Nam'},
+                        {'geographic_unit_id': 'geo-hcm', 'level': 'PROVINCE', 'code': '79', 'name': 'Thành phố Hồ Chí Minh'},
+                    ], 'next_cursor': None}
+                if base_path == '/admin/places' and method == 'GET':
+                    return 200, {'items': list(db_places), 'next_cursor': None}
+                if base_path == '/admin/place-source-refs' and method == 'GET':
+                    return 200, {'items': list(db_refs), 'next_cursor': None}
+                if base_path == '/admin/place-source-refs' and method == 'POST':
+                    ref = {'source_ref_id': f'ref-{len(db_refs)+1}', **(body or {})}
+                    db_refs.append(ref)
+                    return 201, ref
+                if base_path.endswith('/review') and method == 'POST':
+                    return 202, {'request_id': 'm1', 'status': 'COMPLETED', 'version': 1}
+                if base_path == '/admin/places' and method == 'POST':
+                    created = {'place_id': f'pid-{len(db_places)+1}', 'status': 'DRAFT', 'version': 1, **(body or {})}
+                    db_places.append(created)
+                    return 201, created
+                if base_path.endswith('/status') and method == 'PUT':
+                    pid = base_path.split('/')[3]
+                    for p in db_places:
+                        if p['place_id'] == pid:
+                            p['status'] = 'PUBLISHED'
+                            p['version'] = int(p['version']) + 1
+                            return 200, dict(p)
+                if base_path.startswith('/places/') and method == 'GET':
+                    return 200, {'place_id': base_path.split('/')[2], 'status': 'PUBLISHED'}
+                raise AssertionError(f'Unexpected call: {method} {path}')
+
+            fake_session = MagicMock()
+            def fake_post(url, files=None, data=None, headers=None, timeout=None):
+                uploaded_media_data.append(dict(data or {}))
+                resp = MagicMock()
+                resp.status_code = 201
+                resp.json.return_value = {'media_id': 'm-1', 'object_key': 'cloudinary:authenticated:x/m-1'}
+                return resp
+            fake_session.post.side_effect = fake_post
+
+            args1 = argparse.Namespace(
+                input=str(in_file), gateway='http://127.0.0.1:59999',
+                admin_email='a@example.invalid', admin_password='synthetic-password',
+                replace_legacy_demo=False, skip_media=False, dry_run=False,
+                source='geofabrik-osm', batch_id='5A-local-01', backup_dir=str(backup_dir),
+                verify_public=True, report=str(report1),
+            )
+            args2 = argparse.Namespace(**{**vars(args1), 'batch_id': '5A-local-02', 'report': str(report2)})
+            with patch('osm_importer.admin_login', return_value='synthetic-token'), \
+                 patch('osm_importer.gw_call', side_effect=fake_gw_call):
+                self.assertEqual(imp.cmd_import(args1, session=fake_session), 0)
+                self.assertEqual(imp.cmd_import(args2, session=fake_session), 0)
+
+            r1 = json.loads(report1.read_text(encoding='utf-8'))
+            r2 = json.loads(report2.read_text(encoding='utf-8'))
+            self.assertEqual((r1['created'], r1['verified_public']), (1, 1))
+            self.assertEqual((r2['created'], r2['pending_review']), (0, 0))
+            self.assertEqual(uploaded_media_data[0], {
+                'author': 'Local Photographer',
+                'license': 'CC-BY-SA-4.0',
+                'source_page_url': 'https://commons.wikimedia.org/wiki/File:DinhCo.jpg',
+            })
+
+            # Test backfill-refs dry-run & apply
+            db_refs.clear()
+            bf_report = tmp_path / 'bf.json'
+            bf_dry = argparse.Namespace(
+                input=str(in_file), gateway='http://127.0.0.1:59999',
+                admin_email='a@example.invalid', admin_password='synthetic-password',
+                source='geofabrik-osm', batch_id='backfill-5a', dry_run=True, report=str(bf_report),
+            )
+            bf_apply = argparse.Namespace(**{**vars(bf_dry), 'dry_run': False})
+            with patch('osm_importer.admin_login', return_value='synthetic-token'), \
+                 patch('osm_importer.gw_call', side_effect=fake_gw_call):
+                self.assertEqual(imp.cmd_backfill_refs(bf_dry, session=fake_session), 0)
+                self.assertEqual(db_refs, [])
+                self.assertEqual(imp.cmd_backfill_refs(bf_apply, session=fake_session), 0)
+                self.assertEqual(len(db_refs), 1)
+                self.assertEqual(db_refs[0]['external_id'], 'osm:node:50001')
 
 
 if __name__ == '__main__':

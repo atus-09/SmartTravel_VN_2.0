@@ -1522,6 +1522,153 @@ def resolve_province_id(
     return None
 
 
+THU_DUC_LEGACY_AREAS: tuple[str, ...] = ('Thủ Đức', 'Quận 2', 'Quận 9')
+
+
+def filter_candidates_by_ward_scope(
+    candidates: list[dict[str, Any]],
+    allowed_ward_codes: set[str] | None = None,
+    allowed_ward_names: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Filter OSM candidates strictly by ward codes/names (e.g. Thủ Đức incl. old Q2/Q9 + Dĩ An, P5-1).
+
+    Never uses circular radius so neighboring districts (Bình Thạnh, Thuận An, Biên Hòa) are excluded.
+    """
+    norm_codes = {c.strip() for c in (allowed_ward_codes or set()) if c and c.strip()}
+    norm_names = {normalize_text(n) for n in (allowed_ward_names or set()) if n and n.strip()}
+    if not norm_codes and not norm_names:
+        return []
+    out: list[dict[str, Any]] = []
+    for cand in candidates:
+        code = str(cand.get('ward_code') or '').strip()
+        ward_name = normalize_text(str(cand.get('ward_name') or ''))
+        if (code and code in norm_codes) or (ward_name and ward_name in norm_names):
+            out.append(cand)
+    return out
+
+
+def classify_import_match(
+    rec: dict[str, Any],
+    source: str,
+    source_ref_map: dict[tuple[str, str], str],
+    existing_places: list[dict[str, Any]],
+    manual_radius_km: float = 0.25,
+) -> tuple[str, dict[str, Any] | None]:
+    """Match strictly by (source, external_id) first; never auto-merge same-name branches (P5-02/P5-03)."""
+    ext_id = str(rec.get('external_id') or '').strip()
+    by_id = {str(ep.get('place_id')): ep for ep in existing_places if ep.get('place_id')}
+    if ext_id and (source, ext_id) in source_ref_map:
+        pid = source_ref_map[(source, ext_id)]
+        if pid in by_id:
+            return 'matched_source_ref', by_id[pid]
+
+    norm_name = normalize_text(str(rec.get('name') or ''))
+    lat = rec.get('latitude')
+    lon = rec.get('longitude')
+    if norm_name and isinstance(lat, (int, float)) and isinstance(lon, (int, float)):
+        for ep in existing_places:
+            if normalize_text(str(ep.get('name') or '')) != norm_name:
+                continue
+            ep_lat = ep.get('latitude')
+            ep_lon = ep.get('longitude')
+            if isinstance(ep_lat, (int, float)) and isinstance(ep_lon, (int, float)):
+                if haversine_km(float(lat), float(lon), float(ep_lat), float(ep_lon)) < manual_radius_km:
+                    return 'manual_review', ep
+    return 'create', None
+
+
+def build_safe_patch(existing_place: dict[str, Any], incoming_rec: dict[str, Any]) -> dict[str, Any]:
+    """Only fill missing fields; never overwrite approved non-empty values with empty/null/inferred data (P5-04)."""
+    patch: dict[str, Any] = {}
+    new_hours = incoming_rec.get('opening_hours') or []
+    existing_hours = existing_place.get('opening_hours') or []
+    if new_hours and not existing_hours:
+        patch['opening_hours'] = new_hours
+    if incoming_rec.get('description') and not str(existing_place.get('description') or '').strip():
+        patch['description'] = incoming_rec['description']
+    if incoming_rec.get('name_en') and not str(existing_place.get('name_en') or '').strip():
+        patch['name_en'] = incoming_rec['name_en']
+    if incoming_rec.get('address') and not str(existing_place.get('address') or '').strip():
+        patch['address'] = incoming_rec['address']
+
+    existing_price_status = str(existing_place.get('price_status') or 'UNKNOWN').upper()
+    if existing_price_status == 'UNKNOWN':
+        if incoming_rec.get('price_unit') and not existing_place.get('price_unit'):
+            patch['price_unit'] = incoming_rec['price_unit']
+        effective_min = existing_place.get('price_min') if existing_place.get('price_min') is not None else existing_place.get('price')
+        if (
+            incoming_rec.get('price_max') is not None
+            and existing_place.get('price_max') is None
+            and (effective_min is None or incoming_rec['price_max'] >= effective_min)
+        ):
+            patch['price_max'] = incoming_rec['price_max']
+    return patch
+
+
+def cmd_backfill_refs(args: argparse.Namespace, session: requests.Session | None = None) -> int:
+    """Match existing Catalog places against baseline osm-places.json (exact name + <=0.15km) and register source refs (P5-3)."""
+    input_path = Path(args.input)
+    if not input_path.is_file():
+        raise SystemExit(f'Input JSON not found: {input_path}')
+    baseline = load_existing_places(input_path)
+    source = getattr(args, 'source', 'geofabrik-osm') or 'geofabrik-osm'
+    batch_id = getattr(args, 'batch_id', 'backfill-osm') or 'backfill-osm'
+    dry_run = bool(getattr(args, 'dry_run', False))
+
+    if session is None:
+        session = requests.Session()
+    token = admin_login(session, args.gateway, args.admin_email, args.admin_password)
+    existing_places = [ep for ep in read_all(session, args.gateway, 'catalog', '/admin/places', token) if ep.get('status') != 'ARCHIVED']
+
+    mappings: list[dict[str, Any]] = []
+    unmatched: list[dict[str, Any]] = []
+    for rec in baseline:
+        ext_id = str(rec.get('external_id') or '').strip()
+        if not ext_id:
+            continue
+        norm_name = normalize_text(str(rec.get('name') or rec.get('name_vi') or ''))
+        lat = rec.get('latitude')
+        lon = rec.get('longitude')
+        hits = []
+        if norm_name and isinstance(lat, (int, float)) and isinstance(lon, (int, float)):
+            for ep in existing_places:
+                if normalize_text(str(ep.get('name') or '')) != norm_name:
+                    continue
+                ep_lat = ep.get('latitude')
+                ep_lon = ep.get('longitude')
+                if isinstance(ep_lat, (int, float)) and isinstance(ep_lon, (int, float)):
+                    dist = haversine_km(float(lat), float(lon), float(ep_lat), float(ep_lon))
+                    if dist <= 0.15:
+                        hits.append((dist, ep))
+        if len(hits) == 1:
+            _, ep = hits[0]
+            mappings.append({'source': source, 'external_id': ext_id, 'place_id': ep['place_id'], 'name': ep.get('name'), 'batch_id': batch_id})
+        else:
+            unmatched.append({'external_id': ext_id, 'name': rec.get('name') or rec.get('name_vi'), 'candidate_count': len(hits)})
+
+    applied = 0
+    failed = 0
+    if not dry_run:
+        for item in mappings:
+            st, _ = gw_call(
+                session, args.gateway, 'catalog', '/admin/place-source-refs', 'POST',
+                {'source': item['source'], 'external_id': item['external_id'], 'place_id': item['place_id'], 'batch_id': item['batch_id']},
+                token=token,
+            )
+            if st in (200, 201):
+                applied += 1
+            else:
+                failed += 1
+
+    report = {'source': source, 'batch_id': batch_id, 'dry_run': dry_run, 'matched': len(mappings), 'applied': applied, 'failed': failed, 'unmatched': len(unmatched), 'mappings': mappings, 'unmatched_items': unmatched}
+    report_path = getattr(args, 'report', '')
+    if report_path:
+        Path(report_path).parent.mkdir(parents=True, exist_ok=True)
+        Path(report_path).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+    print(json.dumps({'matched': len(mappings), 'applied': applied, 'failed': failed, 'unmatched': len(unmatched), 'dry_run': dry_run}), flush=True)
+    return 1 if failed else 0
+
+
 def cmd_import(args: argparse.Namespace, session: requests.Session | None = None) -> int:
     input_path = Path(args.input)
     if not input_path.is_file():
@@ -1545,6 +1692,11 @@ def cmd_import(args: argparse.Namespace, session: requests.Session | None = None
             Path(report_path).write_text(report_json, encoding='utf-8')
         print(report_json, flush=True)
         return 0
+
+    source = getattr(args, 'source', 'geofabrik-osm') or 'geofabrik-osm'
+    batch_id = getattr(args, 'batch_id', '') or f'osm-{int(time.time())}'
+    backup_dir = Path(getattr(args, 'backup_dir', '') or (ROOT / 'backend' / 'infra' / '.local' / 'osm-backups'))
+    verify_public = bool(getattr(args, 'verify_public', False))
 
     if session is None:
         session = requests.Session()
@@ -1585,7 +1737,15 @@ def cmd_import(args: argparse.Namespace, session: requests.Session | None = None
         print(f'Archived legacy demo places before import: {archived_legacy}', flush=True)
     else:
         existing_places = [ep for ep in existing_places if ep.get('status') != 'ARCHIVED']
-    created_count, skipped_count, published_existing, updated_existing, patch_failed_count, failed_count, media_uploaded, media_approved, media_pending = 0, 0, 0, 0, 0, 0, 0, 0, 0
+
+    source_ref_map: dict[tuple[str, str], str] = {}
+    for ref in read_all(session, args.gateway, 'catalog', f'/admin/place-source-refs?source={quote(source, safe="")}', token):
+        if ref.get('source') and ref.get('external_id') and ref.get('place_id'):
+            source_ref_map[(str(ref['source']), str(ref['external_id']))] = str(ref['place_id'])
+
+    created_count, skipped_count, published_existing, updated_existing, patch_failed_count, failed_count, media_uploaded, media_approved, media_pending, verified_public = 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    pending_review: list[dict[str, Any]] = []
+    backup_records: list[dict[str, Any]] = []
     scanner_unavailable = False
 
     def authed_call(service: str, path: str, method: str = 'GET', body: Any = None, version: int | None = None) -> tuple[int, Any]:
@@ -1628,35 +1788,24 @@ def cmd_import(args: argparse.Namespace, session: requests.Session | None = None
                 )
                 continue
 
-        dup = next(
-            (
-                ep for ep in existing_places
-                if normalize_text(str(ep.get('name', ''))) == normalize_text(rec['name'])
-                and isinstance(ep.get('latitude'), (int, float))
-                and haversine_km(rec['latitude'], rec['longitude'], float(ep['latitude']), float(ep['longitude'])) < 0.25
-            ),
-            None,
-        )
-        if dup:
-            patch_existing: dict[str, Any] = {}
-            new_hours = rec.get('opening_hours') or []
-            existing_hours = dup.get('opening_hours') or []
-            # Never overwrite non-empty opening_hours with [].
-            if new_hours and new_hours != existing_hours:
-                patch_existing['opening_hours'] = new_hours
-            if rec.get('price_unit') and not dup.get('price_unit'):
-                patch_existing['price_unit'] = rec['price_unit']
-            if rec.get('name_en') and not dup.get('name_en'):
-                patch_existing['name_en'] = rec['name_en']
-            effective_min = dup.get('price_min') if dup.get('price_min') is not None else dup.get('price')
-            if (
-                rec.get('price_max') is not None
-                and dup.get('price_max') is None
-                and (effective_min is None or rec['price_max'] >= effective_min)
-            ):
-                patch_existing['price_max'] = rec['price_max']
+        match_kind, matched_place = classify_import_match(rec, source, source_ref_map, existing_places)
+        if match_kind == 'manual_review' and matched_place is not None:
+            pending_review.append({
+                'external_id': rec.get('external_id'),
+                'name': rec.get('name'),
+                'candidate_place_id': matched_place.get('place_id'),
+                'candidate_name': matched_place.get('name'),
+                'reason': 'SAME_NAME_NEARBY_WITHOUT_SOURCE_REF',
+            })
+            skipped_count += 1
+            continue
+
+        if match_kind == 'matched_source_ref' and matched_place is not None:
+            dup = matched_place
+            patch_existing = build_safe_patch(dup, rec)
             ver = dup['version']
             if patch_existing:
+                backup_records.append(dict(dup))
                 p_st, patched = authed_call('catalog', f"/admin/places/{dup['place_id']}", 'PATCH', patch_existing, version=ver)
                 if p_st == 200 and isinstance(patched, dict):
                     dup.update(patched)
@@ -1686,9 +1835,18 @@ def cmd_import(args: argparse.Namespace, session: requests.Session | None = None
             and Path(img['local_jpeg']).is_file()
         ):
             img_bytes = Path(img['local_jpeg']).read_bytes()
+            form_data: dict[str, str] = {}
+            if img.get('author'):
+                form_data['author'] = str(img['author'])
+            if img.get('license'):
+                form_data['license'] = str(img['license'])
+            source_page = img.get('source_page_url') or img.get('commons_url')
+            if source_page and str(source_page).startswith(('http://', 'https://')):
+                form_data['source_page_url'] = str(source_page)
             up_resp = session.post(
                 f'{args.gateway.rstrip("/")}/api/catalog/api/v1/admin/media',
                 files={'file': (Path(img['local_jpeg']).name, img_bytes, 'image/jpeg')},
+                data=form_data,
                 headers={'Authorization': f'Bearer {token}', 'Idempotency-Key': str(uuid.uuid4())},
                 timeout=HTTP_TIMEOUT,
             )
@@ -1742,6 +1900,20 @@ def cmd_import(args: argparse.Namespace, session: requests.Session | None = None
             pub_st, pub_place = authed_call('catalog', f'/admin/places/{pid}/status', 'PUT', {'status': 'PUBLISHED'}, version=ver)
             if pub_st == 200 and isinstance(pub_place, dict):
                 created_place = pub_place
+            ext_id = str(rec.get('external_id') or '').strip()
+            if ext_id:
+                ref_st, _ = authed_call(
+                    'catalog', '/admin/place-source-refs', 'POST',
+                    {'source': source, 'external_id': ext_id, 'place_id': pid, 'batch_id': batch_id},
+                )
+                if ref_st in (200, 201):
+                    source_ref_map[(source, ext_id)] = pid
+                else:
+                    failed_count += 1
+            if verify_public:
+                v_st, _ = gw_call(session, args.gateway, 'catalog', f'/places/{pid}', 'GET')
+                if v_st == 200:
+                    verified_public += 1
             created_count += 1
             existing_places.append(created_place)
         else:
@@ -1749,10 +1921,37 @@ def cmd_import(args: argparse.Namespace, session: requests.Session | None = None
             if failed_count <= 5:
                 print(f'Import failed HTTP {st} for {rec["name"]}: {created_place}', flush=True)
 
+    if backup_records:
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        (backup_dir / f'{batch_id}-backup.json').write_text(
+            json.dumps(backup_records, ensure_ascii=False, indent=2), encoding='utf-8'
+        )
+
+    summary = {
+        'batch_id': batch_id,
+        'source': source,
+        'created': created_count,
+        'updated': updated_existing,
+        'skipped': skipped_count,
+        'pending_review': len(pending_review),
+        'pending_review_items': pending_review,
+        'patch_failed': patch_failed_count,
+        'published_existing': published_existing,
+        'failed': failed_count,
+        'verified_public': verified_public,
+        'media_uploaded': media_uploaded,
+        'media_approved': media_approved,
+        'media_pending_scanner': media_pending,
+    }
+    report_path = getattr(args, 'report', '')
+    if report_path:
+        Path(report_path).parent.mkdir(parents=True, exist_ok=True)
+        Path(report_path).write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding='utf-8')
+
     print(
-        f'Import complete: created={created_count}, skipped_duplicates={skipped_count}, '
-        f'updated_existing={updated_existing}, patch_failed={patch_failed_count}, '
-        f'published_existing={published_existing}, failed={failed_count}, '
+        f'Import complete: batch_id={batch_id}, created={created_count}, skipped_duplicates={skipped_count}, '
+        f'pending_review={len(pending_review)}, updated_existing={updated_existing}, patch_failed={patch_failed_count}, '
+        f'published_existing={published_existing}, verified_public={verified_public}, failed={failed_count}, '
         f'media_uploaded={media_uploaded}, media_approved={media_approved}, media_pending_scanner={media_pending}',
         flush=True,
     )
@@ -1835,7 +2034,21 @@ def main() -> int:
     imp.add_argument('--skip-media', action='store_true', help='Skip /admin/media upload (use pre-uploaded Cloudinary CDN URLs)')
     imp.add_argument('--dry-run', action='store_true', help='Emit summary report without sending any HTTP write requests')
     imp.add_argument('--existing-file', default=str(FRONTEND_DATA_FILE), help='Existing baseline JSON for dry-run comparison')
-    imp.add_argument('--report', default='', help='Optional output path for dry-run JSON report')
+    imp.add_argument('--report', default='', help='Optional output path for JSON summary report')
+    imp.add_argument('--source', default='geofabrik-osm', help='Canonical source key for place_source_refs')
+    imp.add_argument('--batch-id', default='', help='Batch identifier recorded on place_source_refs and backup file')
+    imp.add_argument('--backup-dir', default=str(ROOT / 'backend' / 'infra' / '.local' / 'osm-backups'), help='Directory for pre-patch JSON backups')
+    imp.add_argument('--verify-public', action='store_true', help='Read back created places through public Gateway endpoint')
+
+    bf = sub.add_parser('backfill-refs', help='Backfill place_source_refs from baseline osm-places.json')
+    bf.add_argument('--gateway', default='http://127.0.0.1:58080')
+    bf.add_argument('--input', default=str(FRONTEND_DATA_FILE))
+    bf.add_argument('--admin-email', default='')
+    bf.add_argument('--admin-password', default='')
+    bf.add_argument('--source', default='geofabrik-osm')
+    bf.add_argument('--batch-id', default='backfill-osm')
+    bf.add_argument('--dry-run', action='store_true')
+    bf.add_argument('--report', default='')
 
     arc = sub.add_parser('archive-legacy-demo', help='Archive the 29 legacy seed_demo places via Admin API')
     arc.add_argument('--gateway', default='http://127.0.0.1:58080')
@@ -1854,6 +2067,8 @@ def main() -> int:
         return cmd_upload_cloudinary(args)
     if args.command == 'import':
         return cmd_import(args)
+    if args.command == 'backfill-refs':
+        return cmd_backfill_refs(args)
     if args.command == 'archive-legacy-demo':
         return cmd_archive_legacy_demo(args)
     return cmd_serve_feed(args)
