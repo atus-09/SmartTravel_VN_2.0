@@ -74,7 +74,7 @@ export function RecommendationCard({
   const priceLabel = (() => {
     const min = item.minPrice;
     const max = item.maxPrice;
-    if (min === null && max === null) return text('Chưa có giá', 'No price yet');
+    if (min === null && max === null) return text('Chưa cập nhật giá', 'Price not updated');
     const base = min ?? max ?? 0;
     if (base === 0 && (max === null || max === 0)) return text('Miễn phí', 'Free');
     const unitLabel = formatPriceUnitLabel(item.priceUnit, locale);

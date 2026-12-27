@@ -14,6 +14,7 @@ export interface NearbyCityPreset {
   key: string;
   labelVi: string;
   labelEn: string;
+  aliases?: readonly string[];
   latitude: number;
   longitude: number;
 }
@@ -23,8 +24,8 @@ export const NEARBY_CITY_PRESETS: readonly NearbyCityPreset[] = [
   { key: 'ho-chi-minh', labelVi: 'TP. Hồ Chí Minh', labelEn: 'Ho Chi Minh City', latitude: 10.7769, longitude: 106.7009 },
   { key: 'da-nang', labelVi: 'Đà Nẵng', labelEn: 'Da Nang', latitude: 16.0544, longitude: 108.2022 },
   { key: 'ninh-binh', labelVi: 'Ninh Bình', labelEn: 'Ninh Binh', latitude: 20.2506, longitude: 105.9745 },
-  { key: 'hue', labelVi: 'Thừa Thiên Huế', labelEn: 'Hue', latitude: 16.4637, longitude: 107.5909 },
-  { key: 'hoi-an', labelVi: 'Hội An', labelEn: 'Hoi An', latitude: 15.8801, longitude: 108.338 },
+  { key: 'hue', labelVi: 'Huế', labelEn: 'Hue', aliases: ['Thừa Thiên Huế'], latitude: 16.4637, longitude: 107.5909 },
+  { key: 'hoi-an', labelVi: 'Hội An', labelEn: 'Hoi An', aliases: ['Quảng Nam'], latitude: 15.8801, longitude: 108.338 },
   { key: 'da-lat', labelVi: 'Đà Lạt', labelEn: 'Da Lat', latitude: 11.9404, longitude: 108.4583 },
 ];
 

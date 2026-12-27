@@ -234,9 +234,9 @@ try {
   assert.equal(intelligenceRequests.length, 0, 'Unfiltered /goi-y must make 0 AI requests');
   assert.equal(await page.evaluate(() => window.__geoCalls), 0, 'Must never auto-call navigator.geolocation on mount');
 
-  // Verify card rules: missing price -> "Chưa có giá" & NO "Bình dân"; null price_unit -> NO "Bình dân" & NO fabricated unit; valid priced <= cap -> HAS "Bình dân"
+  // Verify card rules: missing price -> "Chưa cập nhật giá" & NO "Bình dân"; null price_unit -> NO "Bình dân" & NO fabricated unit; valid priced <= cap -> HAS "Bình dân"
   const nullPriceCard = page.locator('[data-place-id="hn-food-null-price"]');
-  await expect(nullPriceCard).toContainText('Chưa có giá');
+  await expect(nullPriceCard).toContainText('Chưa cập nhật giá');
   assert.equal(await nullPriceCard.getByText('Bình dân', { exact: true }).count(), 0, 'Missing-price card must NOT show Bình dân badge');
 
   const nullUnitCard = page.locator('[data-place-id="hn-food-null-unit"]');
