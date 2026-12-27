@@ -15,12 +15,13 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install dependencies
-        run: python -m pip install -r backend/platform/requirements-validation.txt PyYAML
+        run: python -m pip install -r backend/platform/requirements-validation.txt PyYAML Pillow requests
       - name: Validate tooling, compose and cloud configuration
         run: |
           python backend/infra/p03_nonai_tests.py
           python -m unittest discover -s backend/platform/init -p "test_*.py"
           python -m unittest discover -s backend/infra -p test_p02_compose.py
+          python -m unittest discover -s backend/infra -p test_osm_importer.py
           docker compose --env-file .env.example config --quiet
           docker compose --env-file .env.local.example -f docker-compose.yml -f docker-compose.local.yml config --quiet
           python -m unittest discover -s backend/platform/cloud -p "test_*.py"

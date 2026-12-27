@@ -33,6 +33,7 @@ RULES = (
     ('frontend/', frozenset({'frontend', 'integration'})),
     ('backend/platform/azure/', frozenset({'tooling'})),
     ('backend/platform/api-gateway/', frozenset({'gateway', 'integration'})),
+    ('backend/contracts/fixtures/plan02-golden.json', ALL),
     ('backend/', BACKEND),
     ('docker-compose', frozenset({'tooling', 'integration'})),
     ('.env.example', frozenset({'tooling', 'integration'})),

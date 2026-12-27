@@ -34,6 +34,10 @@ class ScopeTests(unittest.TestCase):
                      '.github/workflows/new.yml'):
             self.assertEqual(needed(path), set(JOBS), path)
 
+    def test_plan02_golden_fixture_and_importer_scope(self):
+        self.assertEqual(needed('backend/contracts/fixtures/plan02-golden.json'), set(JOBS))
+        self.assertIn('tooling', needed('backend/infra/osm_importer.py'))
+
 
 class GateTests(unittest.TestCase):
     expected = {'frontend': 'true', 'integration': 'true',
