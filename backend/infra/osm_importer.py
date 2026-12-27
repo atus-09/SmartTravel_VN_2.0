@@ -140,7 +140,8 @@ REGION_CONFIGS: list[dict[str, Any]] = [
     },
     {
         'key': 'hue',
-        'province': 'Thừa Thiên Huế',
+        'province': 'Huế',
+        'aliases': ['Thừa Thiên Huế'],
         'country': 'Việt Nam',
         'pbf_key': 'vietnam',
         'center': (16.4637, 107.5909),
@@ -149,7 +150,8 @@ REGION_CONFIGS: list[dict[str, Any]] = [
     },
     {
         'key': 'hoi-an',
-        'province': 'Quảng Nam',
+        'province': 'Đà Nẵng',
+        'aliases': ['Quảng Nam'],
         'country': 'Việt Nam',
         'pbf_key': 'vietnam',
         'center': (15.8801, 108.3380),
@@ -804,8 +806,10 @@ def merge_with_existing_records(
 
     for rec in new_records:
         out = dict(rec)
-        if 'price_unit' not in out:
-            out['price_unit'] = infer_price_unit(out.get('category_name'), out.get('price'))
+        if not out.get('price_unit') and 'suggested_price_unit' not in out:
+            inferred = infer_price_unit(out.get('category_name'), out.get('price'))
+            if inferred is not None:
+                out['suggested_price_unit'] = inferred
         prev = existing_by_pid.get(str(out.get('place_id'))) or existing_by_ext.get(str(out.get('external_id')))
         if prev is not None:
             matched_existing_keys.add(str(prev.get('place_id') or prev.get('external_id')))
@@ -841,8 +845,10 @@ def merge_with_existing_records(
         key = str(prev.get('place_id') or prev.get('external_id'))
         if key not in matched_existing_keys:
             copy = dict(prev)
-            if 'price_unit' not in copy:
-                copy['price_unit'] = infer_price_unit(copy.get('category_name'), copy.get('price'))
+            if not copy.get('price_unit') and 'suggested_price_unit' not in copy:
+                inferred = infer_price_unit(copy.get('category_name'), copy.get('price'))
+                if inferred is not None:
+                    copy['suggested_price_unit'] = inferred
             merged.append(copy)
             retained_missing.append(str(prev.get('external_id') or prev.get('place_id') or prev.get('name')))
 
@@ -937,6 +943,9 @@ def build_import_report(
         'template_stops_missing': missing_templates,
         'updated_opening_hours_count': updated_hours_count,
         'priced_with_unit_count': sum(1 for r in records if r.get('price') is not None and r.get('price_unit')),
+        'suggested_price_unit_count': sum(
+            1 for r in records if r.get('price') is not None and not r.get('price_unit') and r.get('suggested_price_unit')
+        ),
     }
 
 
@@ -1145,7 +1154,8 @@ def enrich_places(pois: list[RawOsmCandidate], download_images: bool, images_dir
             'price': p.price,
             'price_min': p.price_min,
             'price_max': p.price_max,
-            'price_unit': infer_price_unit(p.category_name, p.price),
+            'price_unit': None,
+            'suggested_price_unit': infer_price_unit(p.category_name, p.price),
             'currency': 'VND',
             'opening_hours': p.opening_hours,
             'wikidata_qid': p.wikidata_qid,
@@ -1442,8 +1452,10 @@ def cmd_import(args: argparse.Namespace, session: requests.Session | None = None
         raise SystemExit(f'Input JSON not found: {input_path}. Run "extract-multi" first.')
     records: list[dict[str, Any]] = json.loads(input_path.read_text(encoding='utf-8'))
     for rec in records:
-        if 'price_unit' not in rec:
-            rec['price_unit'] = infer_price_unit(rec.get('category_name'), rec.get('price'))
+        if not rec.get('price_unit') and 'suggested_price_unit' not in rec:
+            inferred = infer_price_unit(rec.get('category_name'), rec.get('price'))
+            if inferred is not None:
+                rec['suggested_price_unit'] = inferred
 
     if getattr(args, 'dry_run', False):
         existing_file = Path(getattr(args, 'existing_file', '') or FRONTEND_DATA_FILE)
@@ -1627,11 +1639,12 @@ def cmd_import(args: argparse.Namespace, session: requests.Session | None = None
             'geographic_unit_id': geo_id,
             'destination_ids': [],
             'price': rec.get('price'),
-            'price_unit': rec.get('price_unit'),
             'currency': 'VND',
             'opening_hours': rec.get('opening_hours') or [],
             'media_keys': approved_media_keys,
         }
+        if rec.get('price_unit'):
+            place_body['price_unit'] = rec['price_unit']
         if rec.get('name_en'):
             place_body['name_en'] = rec['name_en']
         if rec.get('price_max') is not None and (rec.get('price') is None or rec['price_max'] >= rec['price']):

@@ -318,6 +318,159 @@ class TestOsmImporter(unittest.TestCase):
         self.assertEqual(imp.classify_poi({'railway': 'station', 'name': 'Ga Đà Lạt'}), 'Điểm tham quan')
         self.assertEqual(imp.classify_poi({'leisure': 'garden', 'name': 'Vườn hoa thành phố Đà Lạt'}), 'Danh lam thắng cảnh')
 
+    def test_region_configs_align_hue_and_hoi_an_with_legacy_aliases(self) -> None:
+        by_key = {cfg['key']: cfg for cfg in imp.REGION_CONFIGS}
+        self.assertEqual(by_key['hoi-an']['province'], 'Đà Nẵng')
+        self.assertIn('Quảng Nam', by_key['hoi-an'].get('aliases', []))
+        self.assertEqual(by_key['hue']['province'], 'Huế')
+        self.assertIn('Thừa Thiên Huế', by_key['hue'].get('aliases', []))
+
+    def test_inferred_price_unit_is_only_suggested_and_never_sent_in_post_or_patch(self) -> None:
+        # 1. merge_with_existing_records writes only suggested_price_unit, never price_unit
+        new_rec = [{
+            'place_id': 'pid-infer-1',
+            'external_id': 'osm:node:901',
+            'name': 'Quán Cà Phê Mẫu',
+            'category_name': 'Cà phê',
+            'latitude': 21.0285,
+            'longitude': 105.8542,
+            'price': 45000,
+            'opening_hours': [],
+        }]
+        existing_rec = [{
+            'place_id': 'pid-infer-2',
+            'external_id': 'osm:node:902',
+            'name': 'Khách Sạn Mẫu Cũ',
+            'category_name': 'Khách sạn',
+            'latitude': 21.03,
+            'longitude': 105.86,
+            'price': 500000,
+            'opening_hours': [],
+        }]
+        merged, _ = imp.merge_with_existing_records(new_rec, existing_rec)
+        by_ext = {r['external_id']: r for r in merged}
+        self.assertNotIn('price_unit', by_ext['osm:node:901'])
+        self.assertEqual(by_ext['osm:node:901']['suggested_price_unit'], 'PER_PERSON')
+        self.assertNotIn('price_unit', by_ext['osm:node:902'])
+        self.assertEqual(by_ext['osm:node:902']['suggested_price_unit'], 'PER_NIGHT')
+
+        # 2. dry-run report counts suggested_price_unit separately from confirmed price_unit
+        report = imp.build_import_report(merged, existing_rec, [])
+        self.assertEqual(report['priced_with_unit_count'], 0)
+        self.assertEqual(report['suggested_price_unit_count'], 2)
+
+        # 3. cmd_import POST/PATCH must omit inferred price_unit and suggested_price_unit
+        with tempfile.TemporaryDirectory() as tmp:
+            in_file = Path(tmp) / 'import.json'
+            records = [
+                {
+                    'place_id': 'pid-new-inferred',
+                    'external_id': 'osm:node:1001',
+                    'name': 'Cafe Mới Chưa Xác Nhận Đơn Vị',
+                    'category_name': 'Cà phê',
+                    'province': 'Hà Nội',
+                    'country': 'Việt Nam',
+                    'latitude': 21.0285,
+                    'longitude': 105.8542,
+                    'price': 45000,
+                    'opening_hours': [],
+                },
+                {
+                    'place_id': 'pid-new-confirmed',
+                    'external_id': 'osm:node:1002',
+                    'name': 'Cafe Đã Xác Nhận Đơn Vị',
+                    'category_name': 'Cà phê',
+                    'province': 'Hà Nội',
+                    'country': 'Việt Nam',
+                    'latitude': 21.031,
+                    'longitude': 105.859,
+                    'price': 55000,
+                    'price_unit': 'PER_PERSON',
+                    'opening_hours': [],
+                },
+                {
+                    'place_id': 'pid-dup',
+                    'external_id': 'osm:node:1003',
+                    'name': 'Quán Cũ Thiếu Đơn Vị',
+                    'name_en': 'Existing Cafe EN',
+                    'category_name': 'Cà phê',
+                    'province': 'Hà Nội',
+                    'country': 'Việt Nam',
+                    'latitude': 21.04,
+                    'longitude': 105.87,
+                    'price': 40000,
+                    'opening_hours': [],
+                },
+            ]
+            in_file.write_text(json.dumps(records), encoding='utf-8')
+
+            sent_places_writes: list[tuple[str, str, dict[str, object]]] = []
+
+            def fake_gw_call(_session, _gw, _service, path, method='GET', body=None, token=None, version=None):
+                base_path = path.split('?', 1)[0]
+                if base_path == '/admin/categories' and method == 'GET':
+                    return 200, {'items': [{'category_id': 'cat-cafe', 'code': 'cafe', 'name': 'Cà phê'}], 'next_cursor': None}
+                if base_path == '/admin/categories' and method == 'POST':
+                    return 201, {'category_id': f"cat-{(body or {}).get('code', 'x')}", **(body or {})}
+                if base_path == '/admin/geographic-units' and method == 'GET':
+                    return 200, {'items': [
+                        {'geographic_unit_id': 'geo-vn', 'level': 'COUNTRY', 'name': 'Việt Nam'},
+                        {'geographic_unit_id': 'geo-hn', 'level': 'PROVINCE', 'name': 'Hà Nội'},
+                    ], 'next_cursor': None}
+                if base_path == '/admin/places' and method == 'GET':
+                    return 200, {'items': [{
+                        'place_id': 'pid-dup',
+                        'name': 'Quán Cũ Thiếu Đơn Vị',
+                        'latitude': 21.04,
+                        'longitude': 105.87,
+                        'price': 40000,
+                        'price_unit': None,
+                        'opening_hours': [],
+                        'status': 'PUBLISHED',
+                        'version': 1,
+                    }], 'next_cursor': None}
+                if base_path.startswith('/admin/places') and method in ('POST', 'PATCH'):
+                    sent_places_writes.append((method, base_path, dict(body or {})))
+                    return (201 if method == 'POST' else 200), {
+                        'place_id': 'pid-created' if method == 'POST' else 'pid-dup',
+                        'name': (body or {}).get('name', 'Quán Cũ Thiếu Đơn Vị'),
+                        'latitude': (body or {}).get('latitude', 21.04),
+                        'longitude': (body or {}).get('longitude', 105.87),
+                        'status': 'PUBLISHED',
+                        'version': 2,
+                    }
+                if base_path.endswith('/status') and method == 'PUT':
+                    return 200, {'place_id': base_path.split('/')[3], 'status': 'PUBLISHED', 'version': 3}
+                raise AssertionError(f'Unexpected call: {method} {path}')
+
+            args = argparse.Namespace(
+                input=str(in_file),
+                gateway='http://127.0.0.1:59999',
+                admin_email='admin@example.invalid',
+                admin_password='synthetic-password',
+                replace_legacy_demo=False,
+                skip_media=True,
+                dry_run=False,
+            )
+            with patch('osm_importer.admin_login', return_value='synthetic-token'), \
+                 patch('osm_importer.gw_call', side_effect=fake_gw_call):
+                rc = imp.cmd_import(args, session=MagicMock())
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(sent_places_writes), 3)
+
+            post_inferred = next(b for m, _, b in sent_places_writes if m == 'POST' and b['name'] == 'Cafe Mới Chưa Xác Nhận Đơn Vị')
+            self.assertNotIn('price_unit', post_inferred)
+            self.assertNotIn('suggested_price_unit', post_inferred)
+
+            post_confirmed = next(b for m, _, b in sent_places_writes if m == 'POST' and b['name'] == 'Cafe Đã Xác Nhận Đơn Vị')
+            self.assertEqual(post_confirmed.get('price_unit'), 'PER_PERSON')
+            self.assertNotIn('suggested_price_unit', post_confirmed)
+
+            patch_dup = next(b for m, _, b in sent_places_writes if m == 'PATCH')
+            self.assertEqual(patch_dup.get('name_en'), 'Existing Cafe EN')
+            self.assertNotIn('price_unit', patch_dup)
+            self.assertNotIn('suggested_price_unit', patch_dup)
+
 
 if __name__ == '__main__':
     unittest.main()
