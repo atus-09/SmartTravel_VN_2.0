@@ -7,6 +7,7 @@ import { AdminUsersPanel } from '../account/AdminUsersPanel';
 import { AdminCatalogManager } from '../catalog/AdminCatalogManager';
 import { AdminMediaPanel } from '../catalog/AdminMediaPanel';
 import { AdminIngestionConsole } from '../ingestion/AdminIngestionConsole';
+import { AdminFestivalsPanel } from '../festivals/AdminFestivalsPanel';
 import { AdminRankingDashboard } from '../recommendations/AdminRankingDashboard';
 import { CommunityModerationPanel } from './CommunityModerationPanel';
 import { UnifiedApprovalQueue } from './UnifiedApprovalQueue';
@@ -16,6 +17,7 @@ export type AdminModuleTab =
   | 'moderation'
   | 'users'
   | 'catalog'
+  | 'festivals'
   | 'ingestion'
   | 'media'
   | 'ranking'
@@ -26,6 +28,7 @@ const ALL_ADMIN_TABS: readonly AdminModuleTab[] = [
   'moderation',
   'users',
   'catalog',
+  'festivals',
   'ingestion',
   'media',
   'ranking',
@@ -98,6 +101,7 @@ export function AdminWorkspace({
     { id: 'moderation', dataAdminTab: 'moderation', icon: 'chat', label: text('Kiểm duyệt', 'Moderation') },
     { id: 'users', dataAdminTab: 'users', icon: 'user', label: text('Người dùng', 'Users') },
     { id: 'catalog', dataAdminTab: 'catalog', icon: 'pin', label: text('Danh mục', 'Catalog') },
+    { id: 'festivals', dataAdminTab: 'festivals', icon: 'calendar', label: text('Lễ hội', 'Festivals') },
     { id: 'ingestion', dataAdminTab: 'ingestion', icon: 'database', label: text('Nhập liệu', 'Ingestion') },
     { id: 'media', dataAdminTab: 'media', icon: 'image', label: text('Media', 'Media') },
     ...(aiEnabled
@@ -125,6 +129,7 @@ export function AdminWorkspace({
         )}
         {(activeTab === 'users' || activeTab === 'all') && <AdminUsersPanel travel={travel} />}
         {(activeTab === 'catalog' || activeTab === 'all') && <AdminCatalogManager travel={travel} />}
+        {(activeTab === 'festivals' || activeTab === 'all') && <AdminFestivalsPanel travel={travel} />}
         {(activeTab === 'ingestion' || activeTab === 'all') && <AdminIngestionConsole travel={travel} />}
         {(activeTab === 'media' || activeTab === 'all') && <AdminMediaPanel apiClient={apiClient} />}
         {aiEnabled && (activeTab === 'ranking' || activeTab === 'all') && (

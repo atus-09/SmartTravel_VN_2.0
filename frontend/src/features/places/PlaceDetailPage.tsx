@@ -28,6 +28,12 @@ import {
   extractPrimaryMediaAttribution,
   formatOpeningHoursDisplay,
 } from '../../shared/places/openingHours';
+import {
+  classifyFestivalTiming,
+  formatScheduleRange,
+  safeFestivalSourceUrl,
+  type FestivalSchedule,
+} from '../../shared/festivals/festivalDateUtils';
 
 export interface PlaceDetailPageProps {
   place: Resource;
@@ -106,6 +112,7 @@ export function PlaceDetailPage({ place, travel, onBack, onAddToTrip, busy = fal
   const { isAuthenticated, user, apiClient } = useAuth();
   const [reviewsState, setReviewsState] = useState<SectionState>(EMPTY_STATE);
   const [offeringsState, setOfferingsState] = useState<SectionState>(EMPTY_STATE);
+  const [festivalsState, setFestivalsState] = useState<SectionState>(EMPTY_STATE);
   const [isSaved, setIsSaved] = useState<boolean | null>(null);
   const [favoriteBusy, setFavoriteBusy] = useState(false);
   const [showReviewForm, setShowReviewForm] = useState(false);
@@ -226,21 +233,33 @@ export function PlaceDetailPage({ place, travel, onBack, onAddToTrip, busy = fal
     }
   }, [placeId, travel, text]);
 
+  const loadFestivals = useCallback(async () => {
+    try {
+      const festData = await travel.readAll('catalog', `/places/${encodeURIComponent(placeId)}/festivals`);
+      const items = festData.items ?? [];
+      setFestivalsState({ status: items.length > 0 ? 'ready' : 'empty', items, error: '' });
+    } catch {
+      setFestivalsState(EMPTY_STATE);
+    }
+  }, [placeId, travel]);
+
   useEffect(() => {
     if (place.source === 'geofabrik-osm') {
       reviewsRequestRef.current += 1;
       offeringsRequestRef.current += 1;
       setReviewsState(EMPTY_STATE);
       setOfferingsState(EMPTY_STATE);
+      setFestivalsState(EMPTY_STATE);
       return;
     }
     void loadReviews();
     void loadOfferings();
+    void loadFestivals();
     return () => {
       reviewsRequestRef.current += 1;
       offeringsRequestRef.current += 1;
     };
-  }, [placeId, place.source, loadReviews, loadOfferings]);
+  }, [placeId, place.source, loadReviews, loadOfferings, loadFestivals]);
 
   useEffect(() => {
     let active = true;
@@ -825,6 +844,52 @@ export function PlaceDetailPage({ place, travel, onBack, onAddToTrip, busy = fal
                             <span>{text(`Kiểm ${offVerifiedDate}`, `Verified ${offVerifiedDate}`)}</span>
                           )}
                         </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Festivals at this place (separate from pricing table, P6-5) */}
+          {festivalsState.status === 'ready' && festivalsState.items.length > 0 && (
+            <div data-testid="place-festivals-section" className="flex flex-col gap-3 border-t border-[var(--color-border)] pt-5">
+              <h2 className="m-0 text-[18px] leading-[26px] font-bold text-[var(--color-heading)]">
+                {text('Lễ hội tại địa điểm này', 'Festivals at this place')}
+              </h2>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {festivalsState.items.map(fest => {
+                  const schedules = Array.isArray(fest.schedules) ? (fest.schedules as FestivalSchedule[]) : [];
+                  const timing = classifyFestivalTiming(schedules, String(fest.status ?? 'PUBLISHED'));
+                  const festSource = safeFestivalSourceUrl(fest.source_url);
+                  return (
+                    <div
+                      key={String(fest.festival_id ?? fest.offering_id)}
+                      className="flex flex-col gap-2 rounded-[14px] border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-4"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant={timing === 'ONGOING' ? 'success' : 'info'}>
+                          {timing === 'ONGOING' ? text('Đang diễn ra', 'Ongoing') : text('Sắp diễn ra', 'Upcoming')}
+                        </Badge>
+                      </div>
+                      <h3 className="m-0 text-[15px] font-semibold text-[var(--color-heading)]">
+                        {String(fest.name ?? '')}
+                      </h3>
+                      {schedules.map((s, idx) => (
+                        <span key={s.schedule_id ?? idx} className="text-[13px] text-[var(--color-text-secondary)]">
+                          {formatScheduleRange(s, locale)}
+                        </span>
+                      ))}
+                      {festSource && (
+                        <a
+                          href={festSource}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="w-fit text-[12px] text-[var(--color-link)] underline"
+                        >
+                          {text('Nguồn chính thức', 'Official source')}
+                        </a>
                       )}
                     </div>
                   );

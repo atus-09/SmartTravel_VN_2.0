@@ -35,6 +35,7 @@ import {
   setCachedMergedCatalog,
 } from './catalogCache';
 import { fetchPublicPreview, readPublicPreview, writePublicPreview, type PublicPreview } from './publicPreview';
+import { UpcomingFestivalsSection } from '../festivals/UpcomingFestivalsSection';
 
 export interface ExploreSectionProps {
   travel: TravelClient;
@@ -1210,6 +1211,8 @@ export function ExploreSection({
           </div>
         )}
       </section>
+
+      <UpcomingFestivalsSection travel={travel} destinations={cleanDestinations} />
 
       {/* 3. SINGLE COMPACT GUIDE SECTION (merges the 3 old Zig-Zag bands) */}
       <section
