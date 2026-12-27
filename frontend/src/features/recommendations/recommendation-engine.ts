@@ -1,12 +1,11 @@
 import type { Resource } from '../../shared/api';
-import { normalizePriceUnit, placeMatchesPriceCriteria } from '../../shared/pricing/priceOverlap';
+import { normalizePriceUnit, placeMatchesPriceCriteria, type PriceUnit } from '../../shared/pricing/priceOverlap';
 import type { AppLocale } from '../../app/providers/AppPreferences';
 import { validCoordinates } from '../places/InteractiveMap';
 import { placeIdOf } from '../places/media';
 
 export type BudgetTier = '' | 'FREE' | 'BUDGET' | 'MID' | 'HIGH';
 export type VisitTimeSlot = '' | 'MORNING' | 'NOON' | 'AFTERNOON' | 'EVENING';
-export type CompanionType = '' | 'SOLO' | 'COUPLE' | 'FAMILY' | 'FRIENDS';
 export type SpaceType = '' | 'INDOOR' | 'OUTDOOR' | 'BOTH';
 export type MinRatingOption = '' | '3' | '3.5' | '4' | '4.5';
 export type ExperienceKey =
@@ -33,8 +32,10 @@ export interface RecommendationFilterState {
   budgetTier: BudgetTier;
   minPrice: string;
   maxPrice: string;
+  priceUnit: '' | PriceUnit;
+  freeOnly: boolean;
+  includeUnknownPrice: boolean;
   visitTime: VisitTimeSlot;
-  companion: CompanionType;
   spaceType: SpaceType;
   minRating: MinRatingOption;
   origin: OriginLocation | null;
@@ -50,8 +51,10 @@ export const INITIAL_FILTERS: RecommendationFilterState = {
   budgetTier: '',
   minPrice: '',
   maxPrice: '',
+  priceUnit: '',
+  freeOnly: false,
+  includeUnknownPrice: false,
   visitTime: '',
-  companion: '',
   spaceType: '',
   minRating: '',
   origin: null,
@@ -168,19 +171,6 @@ export const VISIT_TIME_SLOTS: ReadonlyArray<{
   { value: 'NOON', vi: 'Buổi trưa', en: 'Midday', rangeVi: '11:00 – 14:00', rangeEn: '11:00 – 14:00', startMin: 660, endMin: 840 },
   { value: 'AFTERNOON', vi: 'Buổi chiều', en: 'Afternoon', rangeVi: '14:00 – 18:00', rangeEn: '14:00 – 18:00', startMin: 840, endMin: 1080 },
   { value: 'EVENING', vi: 'Buổi tối', en: 'Evening', rangeVi: '18:00 – 23:00', rangeEn: '18:00 – 23:00', startMin: 1080, endMin: 1380 },
-];
-
-export const COMPANION_OPTIONS: ReadonlyArray<{
-  value: CompanionType;
-  vi: string;
-  en: string;
-  keywords: RegExp;
-}> = [
-  { value: '', vi: 'Bất kỳ', en: 'Anyone', keywords: /$^/ },
-  { value: 'SOLO', vi: 'Đi một mình', en: 'Solo', keywords: /\b(du lich cham|mot minh|ca phe|bao tang|solo|quiet|cafe)\b/ },
-  { value: 'COUPLE', vi: 'Cặp đôi', en: 'Couple', keywords: /\b(cap doi|ngam hoang hon|lang man|couple|romantic|sunset)\b/ },
-  { value: 'FAMILY', vi: 'Gia đình', en: 'Family', keywords: /\b(tre em|gia dinh|cong vien|vuon hoa|family|kids|park|museum)\b/ },
-  { value: 'FRIENDS', vi: 'Nhóm bạn', en: 'Friends', keywords: /\b(nhom ban|cuoi tuan|am thuc duong pho|pho di bo|cho|friends|group|weekend)\b/ },
 ];
 
 export const BUDGET_TIER_OPTIONS: ReadonlyArray<{
@@ -477,9 +467,19 @@ export function rankAndFilterPlaces(params: {
 
   // Resolve budget bounds
   const tierSpec = BUDGET_TIER_OPTIONS.find(t => t.value === filters.budgetTier);
-  const parsedMin = filters.minPrice !== '' ? Number(filters.minPrice) : tierSpec?.min;
-  const parsedMax = filters.maxPrice !== '' ? Number(filters.maxPrice) : tierSpec?.max;
-  const hasBudgetFilter = parsedMin !== undefined || parsedMax !== undefined;
+  const requestedFree = Boolean(filters.freeOnly || filters.budgetTier === 'FREE');
+  const parsedMin = requestedFree
+    ? undefined
+    : filters.minPrice !== ''
+      ? Number(filters.minPrice)
+      : tierSpec?.min;
+  const parsedMax = requestedFree
+    ? undefined
+    : filters.maxPrice !== ''
+      ? Number(filters.maxPrice)
+      : tierSpec?.max;
+  const requestedUnit = filters.priceUnit ? filters.priceUnit : normalizePriceUnit(params.budgetBasis);
+  const hasBudgetFilter = Boolean(requestedFree || parsedMin !== undefined || parsedMax !== undefined || requestedUnit);
 
   const minRatingNum = filters.minRating !== '' ? Number(filters.minRating) : null;
   const radiusKmNum = filters.origin && filters.radiusKm !== '' ? Number(filters.radiusKm) : null;
@@ -548,13 +548,12 @@ export function rankAndFilterPlaces(params: {
     const priceUnit = typeof place.price_unit === 'string' && place.price_unit.trim() ? place.price_unit.trim() : null;
 
     if (hasBudgetFilter) {
-      const requestedFree = filters.budgetTier === 'FREE';
       if (!placeMatchesPriceCriteria(place, {
         minPrice: parsedMin !== undefined && Number.isFinite(parsedMin) ? parsedMin : null,
         maxPrice: parsedMax !== undefined && Number.isFinite(parsedMax) ? parsedMax : null,
-        priceUnit: normalizePriceUnit(params.budgetBasis),
+        priceUnit: requestedUnit,
         freeOnly: requestedFree,
-        includeUnknownPrice: false,
+        includeUnknownPrice: Boolean(filters.includeUnknownPrice),
         currency: 'VND',
       })) continue;
     }
@@ -635,19 +634,10 @@ export function rankAndFilterPlaces(params: {
       }
     }
 
-    // Companion priority (boost only when matching data exists)
-    if (filters.companion) {
-      const compSpec = COMPANION_OPTIONS.find(c => c.value === filters.companion);
-      if (compSpec && compSpec.keywords.test(semanticText)) {
-        score += 18;
-        reasons.push(text(`Phù hợp ${compSpec.vi.toLowerCase()}`, `Great for ${compSpec.en.toLowerCase()}`));
-      }
-    }
-
     // Verified context reasons
     if (hasBudgetFilter) {
       reasons.push(
-        minPrice === 0
+        requestedFree || minPrice === 0
           ? text('Miễn phí vé vào', 'Free entry')
           : text('Trong ngân sách', 'Within budget'),
       );

@@ -1,4 +1,5 @@
 import type { Resource, TravelClient } from '../../shared/api';
+import type { PriceUnit } from '../../shared/pricing/priceOverlap';
 
 export interface RankingExplanation {
   reason_codes: string[];
@@ -18,7 +19,7 @@ export interface RankingItemFacts {
   price_min?: number | null;
   price_max?: number | null;
   currency: string;
-  price_basis?: 'PER_PERSON' | 'PER_VISIT' | 'OFFERING';
+  price_basis?: 'PER_PERSON' | 'PER_VISIT';
   rating_avg?: number | null;
   rating_count: number;
   distance_km?: number | null;
@@ -70,7 +71,9 @@ export interface RankingStats {
 export interface RankingRequestPayload {
   topN: number;
   currency: 'VND';
-  budget_basis?: 'PER_PERSON' | 'PER_VISIT' | 'OFFERING';
+  budget_basis?: 'PER_PERSON' | 'PER_VISIT';
+  price_unit?: PriceUnit;
+  free_only?: boolean;
   destination_id?: string;
   geographic_unit_id?: string;
   expanded_geo_unit_ids?: string[];

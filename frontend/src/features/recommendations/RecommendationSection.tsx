@@ -26,8 +26,18 @@ import {
   type RankingRequestPayload,
 } from './ranking-api';
 import {
+  buildGeoUnitMap,
+  findProvinceIdForUnit,
+  getDestinationId,
+  type LocationRecord,
+} from '../../shared/location/locationSearch';
+import {
+  ALL_PRICE_UNITS,
+  formatPriceUnitSuffix,
+  type PriceUnit,
+} from '../../shared/pricing/priceOverlap';
+import {
   BUDGET_TIER_OPTIONS,
-  COMPANION_OPTIONS,
   EXPERIENCE_OPTIONS,
   INITIAL_FILTERS,
   VISIT_TIME_SLOTS,
@@ -52,8 +62,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const VALID_EXPERIENCES = new Set<string>(['sea_view', 'mountain', 'quiet', 'sunset', 'street_food', 'heritage']);
 const VALID_BUDGET_TIERS = new Set<string>(['FREE', 'BUDGET', 'MID', 'HIGH']);
 const VALID_VISIT_TIMES = new Set<string>(['MORNING', 'NOON', 'AFTERNOON', 'EVENING']);
-const VALID_COMPANIONS = new Set<string>(['SOLO', 'COUPLE', 'FAMILY', 'FRIENDS']);
 const VALID_RATINGS = new Set<string>(['3', '3.5', '4', '4.5']);
+const VALID_PRICE_UNITS = new Set<string>(ALL_PRICE_UNITS);
 const PAGE_SIZE = 12;
 
 function readInitialFiltersFromUrl(): RecommendationFilterState {
@@ -69,9 +79,13 @@ function readInitialFiltersFromUrl(): RecommendationFilterState {
     const tier = params.get('budget_tier') ?? '';
     const minP = params.get('min_budget') ?? '';
     const maxP = params.get('max_budget') ?? '';
+    const pUnit = (params.get('price_unit') ?? '').trim().toUpperCase();
+    const freeOnly = params.get('free_only') === 'true' || params.get('free_only') === '1' || tier === 'FREE';
+    const includeUnknownPrice =
+      params.get('include_unknown_price') === 'true' || params.get('include_unknown_price') === '1';
     const vTime = params.get('visit_time') ?? '';
-    const comp = params.get('companion') ?? '';
     const minR = params.get('min_rating') ?? '';
+    // Legacy ?companion=... URL parameter is intentionally ignored for backwards compatibility (P4-02).
     return {
       ...INITIAL_FILTERS,
       destinationId: UUID_RE.test(dest) ? dest : '',
@@ -81,8 +95,10 @@ function readInitialFiltersFromUrl(): RecommendationFilterState {
       budgetTier: VALID_BUDGET_TIERS.has(tier) ? (tier as RecommendationFilterState['budgetTier']) : '',
       minPrice: /^\d+$/.test(minP) ? minP : '',
       maxPrice: /^\d+$/.test(maxP) ? maxP : '',
+      priceUnit: VALID_PRICE_UNITS.has(pUnit) ? (pUnit as PriceUnit) : '',
+      freeOnly,
+      includeUnknownPrice,
       visitTime: VALID_VISIT_TIMES.has(vTime) ? (vTime as RecommendationFilterState['visitTime']) : '',
-      companion: VALID_COMPANIONS.has(comp) ? (comp as RecommendationFilterState['companion']) : '',
       minRating: VALID_RATINGS.has(minR) ? (minR as RecommendationFilterState['minRating']) : '',
     };
   } catch {
@@ -102,8 +118,10 @@ function syncNonSensitiveFiltersToUrl(filters: RecommendationFilterState) {
     if (filters.budgetTier) params.set('budget_tier', filters.budgetTier);
     if (filters.minPrice && /^\d+$/.test(filters.minPrice)) params.set('min_budget', filters.minPrice);
     if (filters.maxPrice && /^\d+$/.test(filters.maxPrice)) params.set('max_budget', filters.maxPrice);
+    if (filters.priceUnit) params.set('price_unit', filters.priceUnit);
+    if (filters.freeOnly) params.set('free_only', 'true');
+    if (filters.includeUnknownPrice) params.set('include_unknown_price', 'true');
     if (filters.visitTime) params.set('visit_time', filters.visitTime);
-    if (filters.companion) params.set('companion', filters.companion);
     if (filters.minRating) params.set('min_rating', filters.minRating);
     const nextSearch = params.toString();
     const nextUrl = nextSearch ? `${url.pathname}?${nextSearch}` : url.pathname;
@@ -134,8 +152,11 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
 
   const [filters, setFilters] = useState<RecommendationFilterState>(() => readInitialFiltersFromUrl());
   const [nearbyOrigin, setNearbyOrigin] = useState<OriginLocation>(() => resolveDefaultNearbyOrigin(locale));
+  const [nearestOrigin, setNearestOrigin] = useState<OriginLocation | null>(null);
+  const [nearestBusy, setNearestBusy] = useState(false);
+  const [nearestGeoNotice, setNearestGeoNotice] = useState('');
+  const [taxonomyLoaded, setTaxonomyLoaded] = useState(false);
   const [expandedNearbyGroup, setExpandedNearbyGroup] = useState<NearbyGroupKey | null>(null);
-  const [budgetBasis, setBudgetBasis] = useState<'PER_PERSON' | 'PER_VISIT' | 'OFFERING'>('PER_PERSON');
   const [currentPage, setCurrentPage] = useState(1);
   const [busy, setBusy] = useState(false);
   const [showMap, setShowMap] = useState(false);
@@ -156,7 +177,7 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [filters, budgetBasis]);
+  }, [filters]);
 
   const loadMetadata = useCallback(async () => {
     const seq = ++metadataSeqRef.current;
@@ -178,6 +199,7 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
         setCategories(categories.filter(c => !isTestFixture(c)));
         setGeographicUnits(units.filter(g => !isTestFixture(g)));
         setDestinations(destinations.filter(d => !isTestFixture(d)));
+        setTaxonomyLoaded(true);
       });
       const firstPage = await cachedFirstPlacesPage(travel, 12);
       if (seq !== metadataSeqRef.current) return;
@@ -262,14 +284,40 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
     }
   }, [filters.destinationId, filters.geographicUnitId, filters.locationQuery, locationOptions]);
 
+  const unitMap = useMemo(
+    () => buildGeoUnitMap(geographicUnits as LocationRecord[]),
+    [geographicUnits],
+  );
+
+  // Sync parent province when a shared URL supplies only destination_id; never drop URL IDs before taxonomy loads (P2-08).
+  useEffect(() => {
+    if (!taxonomyLoaded || !filters.destinationId || filters.geographicUnitId) return;
+    const dest = destinations.find(d => getDestinationId(d as LocationRecord) === filters.destinationId);
+    const scopeIds = Array.isArray(dest?.geographic_unit_ids) ? dest.geographic_unit_ids.map(String) : [];
+    const inferredProvince = scopeIds.map(id => findProvinceIdForUnit(id, unitMap)).find(Boolean) ?? '';
+    if (inferredProvince) {
+      setFilters(prev => (prev.geographicUnitId ? prev : { ...prev, geographicUnitId: inferredProvince }));
+    }
+  }, [taxonomyLoaded, filters.destinationId, filters.geographicUnitId, destinations, unitMap]);
+
   const selectedLocationLabel = useMemo(() => {
+    const parts: string[] = [];
+    if (filters.destinationId) {
+      const dest = destinations.find(d => getDestinationId(d as LocationRecord) === filters.destinationId);
+      if (dest) parts.push(localizedName(dest, locale));
+    }
+    if (filters.geographicUnitId) {
+      const unit = unitMap.get(filters.geographicUnitId);
+      if (unit) parts.push(localizedName(unit as Resource, locale));
+    }
+    if (parts.length > 0) return parts.join(', ');
     const match = locationOptions.find(
       opt =>
         (opt.kind === 'geo' && opt.id === filters.geographicUnitId) ||
         (opt.kind === 'destination' && opt.id === filters.destinationId),
     );
     return match?.label || filters.locationQuery.trim();
-  }, [locationOptions, filters.geographicUnitId, filters.destinationId, filters.locationQuery]);
+  }, [destinations, unitMap, locale, locationOptions, filters.geographicUnitId, filters.destinationId, filters.locationQuery]);
 
   const spaceReliability = useMemo(
     () => assessSpaceReliability(catalogPlaces, tags),
@@ -281,7 +329,6 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
       const payload: RankingRequestPayload = {
         topN: 50,
         currency: 'VND',
-        budget_basis: budgetBasis,
         timezone: 'Asia/Ho_Chi_Minh',
         session_id: sessionIdRef.current,
       };
@@ -290,7 +337,7 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
       }
       if (activeFilters.geographicUnitId && UUID_RE.test(activeFilters.geographicUnitId)) {
         payload.geographic_unit_id = activeFilters.geographicUnitId;
-        payload.expanded_geo_unit_ids = expandGeoUnitIds(activeFilters.geographicUnitId);
+        payload.expanded_geo_unit_ids = expandGeoUnitIds(activeFilters.geographicUnitId).slice(0, 256);
       }
       if (activeFilters.categoryId && UUID_RE.test(activeFilters.categoryId)) {
         payload.category_ids = [activeFilters.categoryId];
@@ -299,17 +346,25 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
       for (const exp of activeFilters.experiences) {
         soft[exp] = 1.0;
       }
-      if (activeFilters.companion) {
-        soft[`companion:${activeFilters.companion.toLowerCase()}`] = 1.0;
-      }
       if (Object.keys(soft).length > 0) {
         payload.soft_preferences = soft;
       }
-      const tierSpec = BUDGET_TIER_OPTIONS.find(t => t.value === activeFilters.budgetTier);
-      const parsedMin = activeFilters.minPrice.trim() !== '' ? Number(activeFilters.minPrice) : tierSpec?.min;
-      const parsedMax = activeFilters.maxPrice.trim() !== '' ? Number(activeFilters.maxPrice) : tierSpec?.max;
-      if (parsedMin !== undefined && Number.isFinite(parsedMin) && parsedMin >= 0) payload.min_budget = parsedMin;
-      if (parsedMax !== undefined && Number.isFinite(parsedMax) && parsedMax >= 0) payload.max_budget = parsedMax;
+      const requestedFree = Boolean(activeFilters.freeOnly || activeFilters.budgetTier === 'FREE');
+      if (requestedFree) {
+        payload.free_only = true;
+      } else {
+        const tierSpec = BUDGET_TIER_OPTIONS.find(t => t.value === activeFilters.budgetTier);
+        const parsedMin = activeFilters.minPrice.trim() !== '' ? Number(activeFilters.minPrice) : tierSpec?.min;
+        const parsedMax = activeFilters.maxPrice.trim() !== '' ? Number(activeFilters.maxPrice) : tierSpec?.max;
+        if (parsedMin !== undefined && Number.isFinite(parsedMin) && parsedMin >= 0) payload.min_budget = parsedMin;
+        if (parsedMax !== undefined && Number.isFinite(parsedMax) && parsedMax >= 0) payload.max_budget = parsedMax;
+      }
+      if (activeFilters.priceUnit) {
+        payload.price_unit = activeFilters.priceUnit;
+      }
+      if (activeFilters.includeUnknownPrice) {
+        payload.include_unknown_price = true;
+      }
       if (activeFilters.minRating) {
         const mr = Number(activeFilters.minRating);
         if (Number.isFinite(mr) && mr >= 1 && mr <= 5) payload.min_rating = mr;
@@ -331,7 +386,7 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
       }
       return payload;
     },
-    [budgetBasis, expandGeoUnitIds, spaceReliability.trusted],
+    [expandGeoUnitIds, spaceReliability.trusted],
   );
 
   const isFilteredMode = Boolean(
@@ -343,17 +398,60 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
     filters.budgetTier ||
     filters.minPrice.trim() ||
     filters.maxPrice.trim() ||
+    filters.priceUnit ||
+    filters.freeOnly ||
+    filters.includeUnknownPrice ||
     filters.visitTime ||
-    filters.companion ||
     (filters.spaceType && spaceReliability.trusted) ||
     filters.minRating ||
     filters.origin ||
     filters.radiusKm,
   );
-  const isNearbyDefaultMode = !isFilteredMode;
+  const isNearbyDefaultMode = !isFilteredMode && sort !== 'nearest';
+
+  const handleActivateNearest = useCallback(() => {
+    setSort('nearest');
+    setCurrentPage(1);
+    setNearestGeoNotice('');
+    if (!navigator.geolocation) {
+      setNearestGeoNotice(
+        text(
+          'Trình duyệt không hỗ trợ định vị. Hãy chọn địa chỉ hoặc tâm khu vực trong Bộ lọc.',
+          'Geolocation is not supported. Choose an address or area center in Filters.',
+        ),
+      );
+      return;
+    }
+    setNearestBusy(true);
+    navigator.geolocation.getCurrentPosition(
+      pos => {
+        setNearestBusy(false);
+        setNearestOrigin({
+          label: text('Vị trí của bạn', 'Your location'),
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          source: 'geolocation',
+        });
+      },
+      () => {
+        setNearestBusy(false);
+        setNearestGeoNotice(
+          text(
+            'Không thể truy cập vị trí GPS. Hãy chọn địa chỉ hoặc tâm khu vực trong Bộ lọc.',
+            'Could not access GPS location. Choose an address or area center in Filters.',
+          ),
+        );
+      },
+      { enableHighAccuracy: false, timeout: 8000 },
+    );
+  }, [text]);
 
   useEffect(() => syncNonSensitiveFiltersToUrl(filters), [filters]);
-  const validBudget = !filters.minPrice || !filters.maxPrice || Number(filters.minPrice) <= Number(filters.maxPrice);
+  const validBudget =
+    filters.freeOnly ||
+    !filters.minPrice ||
+    !filters.maxPrice ||
+    Number(filters.minPrice) <= Number(filters.maxPrice);
   const ranking = useProgressiveRanking(
     travel,
     buildRankingPayload(filters),
@@ -366,8 +464,11 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
   useEffect(() => {
     setLockedOrder(undefined);
     setFeedbackSent({});
-  }, [filters, budgetBasis, sort, rankingResponse, user?.user_id]);
-  const aiItems = useMemo(() => new Map(rankingResponse?.results.map(item => [item.place_id, item])), [rankingResponse]);
+  }, [filters, sort, rankingResponse, user?.user_id]);
+  const aiItems = useMemo(
+    () => (sort === 'recommended' ? new Map(rankingResponse?.results.map(item => [item.place_id, item])) : new Map()),
+    [rankingResponse, sort],
+  );
 
   const categoriesById = useMemo(
     () => new Map(categories.map(c => [String(c.category_id ?? c.id ?? ''), c])),
@@ -431,33 +532,39 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
     );
   }, [expandedNearbyGroup, nearbyGroups, toNearbyRecommendation]);
 
+  const activeDistanceOrigin = filters.origin ?? nearestOrigin ?? nearbyOrigin;
+
   const rankedPlaces = useMemo(() => {
-    const effectiveFilters = filters.origin ? filters : { ...filters, origin: nearbyOrigin };
+    const effectiveFilters = filters.origin ? filters : { ...filters, origin: activeDistanceOrigin };
     const rows = rankAndFilterPlaces({
       places: catalogPlaces, categories, tags, amenities: [], geographicUnits, destinations,
-      filters: effectiveFilters, budgetBasis, spaceReliability, locale, text,
+      filters: effectiveFilters, spaceReliability, locale, text,
     });
-    if (sort === 'rating') rows.sort((a, b) => (b.rating ?? -1) - (a.rating ?? -1));
+    if (sort === 'nearest') {
+      // Missing coordinates (distanceKm === null) are pushed strictly to the end (P4-06).
+      rows.sort((a, b) => (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity));
+    } else if (sort === 'rating') rows.sort((a, b) => (b.rating ?? -1) - (a.rating ?? -1));
     else if (sort === 'price') rows.sort((a, b) => (a.minPrice ?? Infinity) - (b.minPrice ?? Infinity));
     else if (aiItems.size) {
       rows.sort((a, b) => (aiItems.get(a.placeId)?.rank ?? Infinity) - (aiItems.get(b.placeId)?.rank ?? Infinity));
     }
-    // A later Catalog page or taxonomy must not displace cards already being read.
-    if (lockedOrder) rows.sort((a, b) =>
+    // In nearest mode while background pages are loading, re-sort automatically when complete (P4-1).
+    if (lockedOrder && sort !== 'nearest') rows.sort((a, b) =>
       (lockedOrder.get(a.placeId) ?? Infinity) - (lockedOrder.get(b.placeId) ?? Infinity));
     return rows.map((row, i) => {
       const explanation = aiItems.get(row.placeId)?.explanation;
       const reasons = locale === 'en' ? explanation?.reasons_en : explanation?.reasons_vi;
       return { ...row, rank: i + 1, reasons: reasons?.length ? reasons.slice(0, 2) : row.reasons };
     });
-  }, [catalogPlaces, categories, tags, geographicUnits, destinations, filters, nearbyOrigin, budgetBasis, spaceReliability, locale, text, sort, aiItems, lockedOrder]);
+  }, [catalogPlaces, categories, tags, geographicUnits, destinations, filters, activeDistanceOrigin, spaceReliability, locale, text, sort, aiItems, lockedOrder]);
 
   const lockResults = useCallback(() => {
+    if (sort === 'nearest') return;
     ranking.lock();
     if (!lockedOrder && rankedPlaces.length) {
       setLockedOrder(new Map(rankedPlaces.map((row, i) => [row.placeId, i])));
     }
-  }, [ranking.lock, rankedPlaces, lockedOrder]);
+  }, [sort, ranking.lock, rankedPlaces, lockedOrder]);
 
   const totalPages = Math.max(1, Math.ceil(rankedPlaces.length / PAGE_SIZE));
   const safePage = Math.min(currentPage, totalPages);
@@ -627,7 +734,25 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
   };
 
   const activeChips: Array<{ id: string; label: string; onRemove: () => void }> = [];
-  if (selectedLocationLabel) {
+  if (filters.geographicUnitId) {
+    const provUnit = unitMap.get(filters.geographicUnitId);
+    const provLabel = provUnit ? localizedName(provUnit as Resource, locale) : filters.geographicUnitId;
+    activeChips.push({
+      id: 'province',
+      label: provLabel,
+      onRemove: () => setFilters(prev => ({ ...prev, locationQuery: '', geographicUnitId: '', destinationId: '' })),
+    });
+  }
+  if (filters.destinationId) {
+    const dest = destinations.find(d => getDestinationId(d as LocationRecord) === filters.destinationId);
+    const areaLabel = dest ? localizedName(dest, locale) : filters.destinationId;
+    activeChips.push({
+      id: 'area',
+      label: areaLabel,
+      onRemove: () => setFilters(prev => ({ ...prev, locationQuery: '', destinationId: '' })),
+    });
+  }
+  if (!filters.geographicUnitId && !filters.destinationId && selectedLocationLabel) {
     activeChips.push({
       id: 'location',
       label: selectedLocationLabel,
@@ -650,21 +775,40 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
       onRemove: () => setFilters(prev => ({ ...prev, experiences: prev.experiences.filter(k => k !== expKey) })),
     });
   }
-  if (filters.budgetTier) {
-    const tier = BUDGET_TIER_OPTIONS.find(b => b.value === filters.budgetTier);
+  if (filters.freeOnly || filters.budgetTier === 'FREE') {
     activeChips.push({
-      id: 'budget-tier',
-      label: tier ? (locale === 'en' ? tier.en : tier.vi) : filters.budgetTier,
-      onRemove: () => setFilters(prev => ({ ...prev, budgetTier: '' })),
+      id: 'free-only',
+      label: text('Miễn phí', 'Free'),
+      onRemove: () => setFilters(prev => ({ ...prev, freeOnly: false, budgetTier: prev.budgetTier === 'FREE' ? '' : prev.budgetTier })),
     });
-  }
-  if (filters.minPrice || filters.maxPrice) {
+  } else if (filters.minPrice || filters.maxPrice) {
     const lo = filters.minPrice ? formatCurrency(Number(filters.minPrice), 'VND') : '0 ₫';
     const hi = filters.maxPrice ? formatCurrency(Number(filters.maxPrice), 'VND') : '∞';
     activeChips.push({
       id: 'budget-range',
       label: `${lo} – ${hi}`,
-      onRemove: () => setFilters(prev => ({ ...prev, minPrice: '', maxPrice: '' })),
+      onRemove: () => setFilters(prev => ({ ...prev, budgetTier: '', minPrice: '', maxPrice: '' })),
+    });
+  } else if (filters.budgetTier) {
+    const tier = BUDGET_TIER_OPTIONS.find(b => b.value === filters.budgetTier);
+    activeChips.push({
+      id: 'budget-tier',
+      label: tier ? (locale === 'en' ? tier.en : tier.vi) : filters.budgetTier,
+      onRemove: () => setFilters(prev => ({ ...prev, budgetTier: '', minPrice: '', maxPrice: '' })),
+    });
+  }
+  if (filters.priceUnit) {
+    activeChips.push({
+      id: 'price-unit',
+      label: formatPriceUnitSuffix(filters.priceUnit, locale),
+      onRemove: () => setFilters(prev => ({ ...prev, priceUnit: '' })),
+    });
+  }
+  if (filters.includeUnknownPrice) {
+    activeChips.push({
+      id: 'include-unknown-price',
+      label: text('Gồm nơi chưa có giá', 'Includes unknown price'),
+      onRemove: () => setFilters(prev => ({ ...prev, includeUnknownPrice: false })),
     });
   }
   if (filters.visitTime) {
@@ -673,14 +817,6 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
       id: 'visit-time',
       label: slot ? (locale === 'en' ? slot.en : slot.vi) : filters.visitTime,
       onRemove: () => setFilters(prev => ({ ...prev, visitTime: '' })),
-    });
-  }
-  if (filters.companion) {
-    const comp = COMPANION_OPTIONS.find(c => c.value === filters.companion);
-    activeChips.push({
-      id: 'companion',
-      label: comp ? (locale === 'en' ? comp.en : comp.vi) : filters.companion,
-      onRemove: () => setFilters(prev => ({ ...prev, companion: '' })),
     });
   }
   if (filters.spaceType && spaceReliability.trusted) {
@@ -752,21 +888,24 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
                 `Explore ${placeCountSummary} places ranked with clear reasons tailored to your trip.`,
               )
             : text(
-                'Trả lời 3 câu hỏi ngắn bên dưới để tìm điểm đến phù hợp nhất.',
-                'Answer 3 quick questions below to find the best matching places.',
+                'Chọn tỉnh/thành, khu vực, khung giờ hoặc ngân sách để tìm điểm đến phù hợp nhất.',
+                'Choose a province, area, visit time, or budget to find the best matching places.',
               )}
         </p>
       </header>
 
-      {/* Top 3-question filter bar + FilterSheet */}
+      {/* Top filter bar + FilterSheet */}
       <RecommendationFilters
         filters={filters}
-        budgetBasis={budgetBasis}
-        onBudgetBasisChange={setBudgetBasis}
         categories={categories}
+        geographicUnits={geographicUnits}
+        destinations={destinations}
+        places={catalogPlaces}
         locationOptions={locationOptions}
         spaceReliability={spaceReliability}
         showMap={showMap}
+        sort={sort}
+        nearestBusy={nearestBusy}
         totalCount={
           isNearbyDefaultMode
             ? expandedNearbyGroup
@@ -777,10 +916,12 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
         catalogLoading={catalogLoading}
         catalogError={catalogError}
         onToggleMap={() => { lockResults(); setShowMap(prev => !prev); }}
+        onActivateNearest={handleActivateNearest}
         onChange={setFilters}
         onReset={() => {
           setFilters(INITIAL_FILTERS);
           setExpandedNearbyGroup(null);
+          if (sort === 'nearest') setSort('recommended');
         }}
         onSearchSubmit={scrollToResults}
         externalModalOpen={filterDrawerOpen}
@@ -831,19 +972,46 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
         {!isNearbyDefaultMode && (
           <div className="flex flex-wrap items-center justify-between gap-2">
             <select aria-label={text('Sắp xếp', 'Sort')} value={sort} className="rounded-xl border border-[var(--color-border-control)] bg-transparent px-3 py-2"
-              onChange={event => { setSort(event.target.value); setCurrentPage(1); }}>
+              onChange={event => {
+                const nextSort = event.target.value;
+                if (nextSort === 'nearest') handleActivateNearest();
+                else {
+                  setSort(nextSort);
+                  setCurrentPage(1);
+                }
+              }}>
               <option value="recommended">{text('Phù hợp nhất', 'Best match')}</option>
+              <option value="nearest">{text('Gần tôi nhất', 'Nearest to me')}</option>
               <option value="rating">{text('Đánh giá cao nhất', 'Highest rated')}</option>
               <option value="price">{text('Giá thấp nhất', 'Lowest price')}</option>
             </select>
-            <div role="status" className="text-sm">
-              {ranking.pending && rankedPlaces.length > 0 ? (
+            <div role="status" className="flex flex-wrap items-center gap-2 text-sm">
+              {sort === 'nearest' && collecting ? (
+                <span data-testid="rec-nearest-provisional">
+                  <Badge variant="warning">
+                    {text('Kết quả tạm thời', 'Provisional results')}
+                  </Badge>
+                </span>
+              ) : null}
+              {sort === 'nearest' ? (
+                <span data-testid="rec-distance-origin-label" className="text-[13px] text-[var(--color-text-secondary)]">
+                  {text(`Đang tính từ: ${activeDistanceOrigin.label}`, `Measuring from: ${activeDistanceOrigin.label}`)}
+                </span>
+              ) : ranking.pending && rankedPlaces.length > 0 ? (
                 <Button variant="outline" size="sm" onClick={() => { ranking.apply(); setCurrentPage(1); scrollToResults(); }}>
                   {text('Xem gợi ý mới', 'Show new recommendations')}
                 </Button>
               ) : ranking.loading && rankedPlaces.length > 0 ? text('Đang tối ưu gợi ý…', 'Refining suggestions…') : null}
             </div>
           </div>
+        )}
+        {sort === 'nearest' && nearestGeoNotice && (
+          <Card kind="subpanel" role="status" className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-[var(--status-warning-fg)]">
+            <span>{nearestGeoNotice}</span>
+            <Button type="button" variant="outline" size="sm" onClick={() => setFilterDrawerOpen(true)}>
+              {text('Chọn địa chỉ / tâm khu vực', 'Choose address / area center')}
+            </Button>
+          </Card>
         )}
         {catalogError && <ErrorState message={catalogError} onRetry={() => void loadMetadata()} />}
         {catalogError && !activeMapItems.length ? null : catalogLoading || (!isNearbyDefaultMode && ranking.waiting) || (collecting && !activeMapItems.length) ? (
@@ -872,6 +1040,7 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
                     isFavorite={favoriteIds.has(item.placeId)}
                     isHighlighted={highlightedPlaceId === item.placeId}
                     feedbackState={feedbackSent[item.placeId]}
+                    showMissingCoords={sort === 'nearest'}
                     busy={isBusy}
                     onSelect={place => void handleSelectPlace(place)}
                     onToggleFavorite={id => void handleToggleFavorite(id)}
@@ -1064,13 +1233,32 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
           <EmptyState
             title={text('Không có địa điểm phù hợp bộ lọc bắt buộc hiện tại', 'No destinations match the current hard filters')}
             description={text(
-              'Hệ thống không tự động nới lỏng điều kiện bắt buộc. Hãy thử mở rộng phạm vi địa bàn, bán kính khoảng cách hoặc ngân sách tối đa.',
-              'Hard constraints are never silently relaxed. Try broadening the destination scope, distance radius, or maximum budget.',
+              'Hệ thống không tự động nới lỏng điều kiện bắt buộc. Bạn có thể bỏ từng điều kiện đang quá hẹp bên dưới hoặc xóa tất cả bộ lọc.',
+              'Hard constraints are never silently relaxed. Remove any strict condition below or reset all filters.',
             )}
             action={
-              <Button variant="primary" onClick={() => { setFilters(INITIAL_FILTERS); setExpandedNearbyGroup(null); }}>
-                {text('Xóa bộ lọc để xem lại', 'Reset filters')}
-              </Button>
+              <div className="flex flex-col items-center gap-3">
+                {activeChips.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-center gap-2" data-testid="rec-empty-relax-list">
+                    {activeChips.map(chip => (
+                      <Button
+                        key={`relax-${chip.id}`}
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        icon="x"
+                        data-relax-filter={chip.id}
+                        onClick={chip.onRemove}
+                      >
+                        {text(`Bỏ: ${chip.label}`, `Remove: ${chip.label}`)}
+                      </Button>
+                    ))}
+                  </div>
+                )}
+                <Button variant="primary" onClick={() => { setFilters(INITIAL_FILTERS); setExpandedNearbyGroup(null); }}>
+                  {text('Xóa tất cả bộ lọc', 'Reset all filters')}
+                </Button>
+              </div>
             }
           />
         ) : (
@@ -1080,6 +1268,7 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
                 <div
                   key={item.placeId}
                   data-place-id={item.placeId}
+                  data-distance-km={item.distanceKm !== null ? item.distanceKm.toFixed(2) : undefined}
                   ref={node => registerCardRef(item.placeId, node)}
                 >
                   <RecommendationCard
@@ -1088,6 +1277,7 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
                     isFavorite={favoriteIds.has(item.placeId)}
                     isHighlighted={highlightedPlaceId === item.placeId}
                     feedbackState={feedbackSent[item.placeId]}
+                    showMissingCoords={sort === 'nearest'}
                     busy={isBusy}
                     onSelect={place => void handleSelectPlace(place)}
                     onToggleFavorite={id => void handleToggleFavorite(id)}
