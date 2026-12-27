@@ -37,6 +37,31 @@ USER = obj({'user_id': U, 'display_name': S, 'status': enum('ACTIVE', 'DISABLED'
 STATUS = obj({'user_id': U, 'status': enum('ACTIVE', 'DISABLED', 'DELETED'), 'version': V})
 TOKEN = obj({'access_token': S, 'refresh_token': S, 'token_type': enum('Bearer'), 'expires_in': {'type':'integer','minimum':1}})
 TAXON = obj({'id': U, 'name': S, 'active': B, 'version': V})
+TAG = obj({**TAXON['properties'], 'code': {'type': ['string', 'null'], 'maxLength': 64}}, TAXON['required'])
+PLACE_MEDIA_ITEM = obj({
+    'media_id': U,
+    'object_key': S,
+    'author': {'type': ['string', 'null'], 'maxLength': 1024},
+    'license': {'type': ['string', 'null'], 'maxLength': 128},
+    'source_page_url': {'type': ['string', 'null'], 'maxLength': 1024},
+    'alt_text': {'type': ['string', 'null'], 'maxLength': 1024},
+    'sort_order': {'type': ['integer', 'null']},
+}, ['media_id', 'object_key'])
+PLACE_SOURCE_REF = obj({
+    'source_ref_id': U,
+    'source': {'type': 'string', 'minLength': 1, 'maxLength': 64},
+    'external_id': {'type': 'string', 'minLength': 1, 'maxLength': 255},
+    'place_id': U,
+    'batch_id': {'type': ['string', 'null'], 'maxLength': 64},
+    'created_at': T,
+    'updated_at': T,
+}, ['source_ref_id', 'source', 'external_id', 'place_id', 'created_at', 'updated_at'])
+PLACE_SOURCE_REF_WRITE = obj({
+    'source': {'type': 'string', 'minLength': 1, 'maxLength': 64},
+    'external_id': {'type': 'string', 'minLength': 1, 'maxLength': 255},
+    'place_id': U,
+    'batch_id': {'type': ['string', 'null'], 'maxLength': 64},
+}, ['source', 'external_id', 'place_id'])
 CATEGORY = obj({'id': U, 'code': {'type': 'string', 'minLength': 1, 'maxLength': 64}, 'name': S, 'active': B, 'version': V}, ['id', 'name', 'active', 'version'])
 GEO = obj({'id': U, 'name': S, 'code': {'type': 'string', 'minLength': 1, 'maxLength': 64}, 'parent_id': {'type':['string','null'],'format':'uuid'}, 'level': enum('COUNTRY','PROVINCE','DISTRICT','WARD'), 'aliases': arr(S), 'status': enum('ACTIVE','RETIRED'), 'valid_from': D, 'valid_to': {'type':['string','null'],'format':'date'}, 'version': V}, ['id','name','parent_id','level','aliases','version'])
 GEO_WRITE = obj({'name': S, 'code': {'type': 'string', 'minLength': 1, 'maxLength': 64}, 'parent_id': {'type':['string','null'],'format':'uuid'}, 'level': enum('COUNTRY','PROVINCE','DISTRICT','WARD'), 'aliases': arr(S), 'status': enum('ACTIVE','RETIRED'), 'valid_from': D, 'valid_to': {'type':['string','null'],'format':'date'}}, [])
@@ -62,8 +87,8 @@ PLACE = obj({'place_id': U, 'name': S, 'name_en': {'type':['string','null'],'max
     'opening_hours': arr(HOURS, 28), 'media_keys': arr(S), 'source_version': V})
 PUBLIC_PLACE = obj({**PLACE['properties'], 'status': enum('PUBLISHED')})
 PLACE_PRICING_PUBLIC_PROPS = {'price_unit': PRICE_UNIT, 'price_status': PRICE_STATUS, 'price_source_url': NULLABLE_TEXT, 'price_verified_at': NULLABLE_TS}
-CATALOG_PUBLIC_PLACE = obj({**PLACE['properties'], 'status': enum('PUBLISHED'), **PLACE_PRICING_PUBLIC_PROPS}, list(PLACE['properties']))
-CATALOG_PLACE = obj({**PLACE['properties'], **PLACE_PRICING_PUBLIC_PROPS, 'price_source_note': NULLABLE_TEXT}, list(PLACE['properties']))
+CATALOG_PUBLIC_PLACE = obj({**PLACE['properties'], 'status': enum('PUBLISHED'), **PLACE_PRICING_PUBLIC_PROPS, 'media': arr(PLACE_MEDIA_ITEM)}, list(PLACE['properties']))
+CATALOG_PLACE = obj({**PLACE['properties'], **PLACE_PRICING_PUBLIC_PROPS, 'price_source_note': NULLABLE_TEXT, 'media': arr(PLACE_MEDIA_ITEM)}, list(PLACE['properties']))
 # HTTP read metadata must not silently change the frozen v1 event payload or
 # permit clients to write server-owned rating/publication fields.
 PLACE_EVENT = obj({k:v for k,v in PLACE['properties'].items() if k not in {
@@ -219,9 +244,11 @@ crud('catalog','/api/v1/admin/places',CATALOG_PLACE,'place_id',create=PLACE_WRIT
 op('catalog','/api/v1/places','get','searchPlaces',response=page(CATALOG_PUBLIC_PLACE),public=True,queries={'q':S,'categoryId':U,'geographicUnitId':U,'destinationId':U,'minPrice':N,'maxPrice':N,'priceUnit':enum('PER_ITEM','PER_PERSON','PER_TICKET','PER_VISIT','PER_NIGHT'),'priceMatch':enum('LEGACY','OVERLAP'),'includeUnknownPrice':B,'freeOnly':B,'minRating':{'type':'number','minimum':0,'maximum':5},'lat':POINT['properties']['latitude'],'lon':POINT['properties']['longitude'],'radiusM':{'type':'number','minimum':1},'type':S})
 op('catalog','/api/v1/places/{place_id}','get','getPlace',response=CATALOG_PUBLIC_PLACE,public=True)
 op('catalog','/api/v1/admin/places/{place_id}/status','put','placeStatus',obj({'status':enum('DRAFT','PUBLISHED','HIDDEN','ARCHIVED')}),CATALOG_PLACE,scope='catalog:admin',version=True)
-for name, model, key in [('geographic-units',GEO,'id'),('destinations',DEST_HTTP,'destination_id'),('categories',CATEGORY,'id'),('tags',TAXON,'id'),('amenities',TAXON,'id'),('offerings',OFFER,'offering_id')]:
+for name, model, key in [('geographic-units',GEO,'id'),('destinations',DEST_HTTP,'destination_id'),('categories',CATEGORY,'id'),('tags',TAG,'id'),('amenities',TAXON,'id'),('offerings',OFFER,'offering_id')]:
     if name == 'categories':
         crud('catalog','/api/v1/admin/'+name,model,key,create=patch(CATEGORY,['id']),update=patch(CATEGORY,['id','code']))
+    elif name == 'tags':
+        crud('catalog','/api/v1/admin/'+name,model,key,create=patch(TAG,['id']),update=patch(TAG,['id','code']))
     elif name == 'geographic-units':
         crud('catalog','/api/v1/admin/'+name,model,key,create=GEO_WRITE,update=GEO_WRITE)
     elif name == 'destinations':
@@ -235,6 +262,8 @@ for name, model, key in [('geographic-units',GEO,'id'),('destinations',DEST_HTTP
 offering_patch = specs['catalog']['paths']['/api/v1/admin/offerings/{offering_id}']['patch']
 offering_patch['description'] = 'Additive P03/Plan02 revision: optional status and nullable pricing fields (price/price_min/price_max, price_unit, price_status, source URL/note, verified_at, is_primary).'
 op('catalog','/api/v1/places/{place_id}/offerings','get','placeOfferings',response=page(OFFER_PUBLIC),public=True)
+op('catalog','/api/v1/admin/place-source-refs','get','listPlaceSourceRefs',response=page(PLACE_SOURCE_REF),scope='catalog:admin',queries={'source':S,'externalId':S,'placeId':U,'batchId':S})
+op('catalog','/api/v1/admin/place-source-refs','post','upsertPlaceSourceRef',request=PLACE_SOURCE_REF_WRITE,response=PLACE_SOURCE_REF,code=201,scope='catalog:admin',idem=True)
 crud('catalog','/api/v1/businesses',BUSINESS,'business_id')
 MEMBER=obj({'member_id':U,'user_id':U,'role':enum('OWNER','EDITOR'),'version':V})
 crud('catalog','/api/v1/businesses/{business_id}/members',MEMBER,'member_id')

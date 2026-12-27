@@ -114,10 +114,38 @@ public class MediaService {
     }
 
     public Object upload(byte[] bytes, String mime, UUID actor, boolean evidence) {
-        return upload(bytes, mime, actor, evidence, null);
+        return upload(bytes, mime, actor, evidence, null, null, null, null);
     }
 
     public Object upload(byte[] bytes, String mime, UUID actor, boolean evidence, UUID placeId) {
+        return upload(bytes, mime, actor, evidence, placeId, null, null, null);
+    }
+
+    private static String normalizeOptionalText(String raw, int maxLen, String fieldName) {
+        if (raw == null || raw.isBlank()) return null;
+        String trimmed = raw.trim();
+        if (trimmed.length() > maxLen) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, fieldName + " exceeds " + maxLen + " characters");
+        }
+        return trimmed;
+    }
+
+    public Object upload(
+            byte[] bytes,
+            String mime,
+            UUID actor,
+            boolean evidence,
+            UUID placeId,
+            String author,
+            String license,
+            String sourcePageUrl) {
+        String cleanAuthor = normalizeOptionalText(author, 1024, "author");
+        String cleanLicense = normalizeOptionalText(license, 128, "license");
+        String cleanSourcePageUrl = normalizeOptionalText(sourcePageUrl, 1024, "source_page_url");
+        if (cleanSourcePageUrl != null
+                && !(cleanSourcePageUrl.startsWith("https://") || cleanSourcePageUrl.startsWith("http://"))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "source_page_url must use http or https");
+        }
         ImageSanitizer.SanitizedImage clean = ImageSanitizer.sanitize(bytes, mime, false);
         if (placeId != null && !repo.placeExists(placeId)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Place not found");
@@ -139,9 +167,14 @@ public class MediaService {
                     ? "private/" + actor + "/" + id
                     : CLOUDINARY_AUTH_PREFIX + folder + "/" + id;
             try {
-                Object created = repo.create(
-                        id, key, clean.checksum(), clean.mimeType(), clean.byteSize(), actor,
-                        clean.sanitizerVersion(), clean.sanitizedAt());
+                Object created = (cleanAuthor == null && cleanLicense == null && cleanSourcePageUrl == null)
+                        ? repo.create(
+                                id, key, clean.checksum(), clean.mimeType(), clean.byteSize(), actor,
+                                clean.sanitizerVersion(), clean.sanitizedAt())
+                        : repo.create(
+                                id, key, clean.checksum(), clean.mimeType(), clean.byteSize(), actor,
+                                clean.sanitizerVersion(), clean.sanitizedAt(),
+                                cleanAuthor, cleanLicense, cleanSourcePageUrl);
                 if (placeId != null) {
                     repo.attachPlaceSubmission(id, placeId, actor);
                 }
@@ -158,9 +191,14 @@ public class MediaService {
             Files.createDirectories(file.getParent());
             Files.write(file, cleanBytes, StandardOpenOption.CREATE_NEW);
             try {
-                Object created = repo.create(
-                        id, key, clean.checksum(), clean.mimeType(), clean.byteSize(), actor,
-                        clean.sanitizerVersion(), clean.sanitizedAt());
+                Object created = (cleanAuthor == null && cleanLicense == null && cleanSourcePageUrl == null)
+                        ? repo.create(
+                                id, key, clean.checksum(), clean.mimeType(), clean.byteSize(), actor,
+                                clean.sanitizerVersion(), clean.sanitizedAt())
+                        : repo.create(
+                                id, key, clean.checksum(), clean.mimeType(), clean.byteSize(), actor,
+                                clean.sanitizerVersion(), clean.sanitizedAt(),
+                                cleanAuthor, cleanLicense, cleanSourcePageUrl);
                 if (placeId != null) {
                     repo.attachPlaceSubmission(id, placeId, actor);
                 }

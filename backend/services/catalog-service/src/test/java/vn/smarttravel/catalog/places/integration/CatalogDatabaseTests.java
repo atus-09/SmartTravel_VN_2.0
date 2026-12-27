@@ -36,6 +36,9 @@ class CatalogDatabaseTests {
         @Bean BusinessRepository business(JdbcTemplate db,CatalogRepository places,ObjectMapper json){return new BusinessRepository(db,places,json);}
         @Bean TaxonomyRepository taxonomy(JdbcTemplate db,CatalogRepository places){return new TaxonomyRepository(db,places);}
         @Bean OfferingRepository offerings(JdbcTemplate db,CatalogRepository places){return new OfferingRepository(db,places);}
+        @Bean vn.smarttravel.catalog.places.repository.PlaceSourceRefRepository placeSourceRefs(JdbcTemplate db){return new vn.smarttravel.catalog.places.repository.PlaceSourceRefRepository(db);}
+        @Bean vn.smarttravel.catalog.media.repository.MediaRepository mediaRepo(JdbcTemplate db){return new vn.smarttravel.catalog.media.repository.MediaRepository(db);}
+        @Bean vn.smarttravel.catalog.media.service.MediaService mediaService(vn.smarttravel.catalog.media.repository.MediaRepository repo){return new vn.smarttravel.catalog.media.service.MediaService(repo,System.getProperty("java.io.tmpdir")+"/smarttravel-catalog-dbtest-media-"+UUID.randomUUID(),"http://127.0.0.1:1");}
         @Bean vn.smarttravel.catalog.infrastructure.events.client.SourcePolicyClient policy(){return new vn.smarttravel.catalog.infrastructure.events.client.SourcePolicyClient("http://127.0.0.1:"+policyStub.getAddress().getPort(),"fixture",vn.smarttravel.catalog.shared.http.WorkloadTokens.disabled());}
         @Bean vn.smarttravel.catalog.infrastructure.events.repository.EventRepository events(JdbcTemplate db,CatalogRepository places,IdempotencyRepository idempotency,vn.smarttravel.catalog.infrastructure.events.client.SourcePolicyClient policy,ObjectMapper json,DataSourceTransactionManager manager){return new vn.smarttravel.catalog.infrastructure.events.repository.EventRepository(db,places,idempotency,policy,json,manager);}
         @Bean IdempotencyRepository idempotency(JdbcTemplate db,ObjectMapper json){return new IdempotencyRepository(db,json);}
@@ -815,5 +818,60 @@ class CatalogDatabaseTests {
         // P3-13 (P3-4): legacy single price on create stays UNKNOWN
         assertThat(pUnknown).isNotNull();
         assertThat(places.place(pUnknown, false).get("price_status")).isEqualTo("UNKNOWN");
+    }
+
+    @Test void v15PlaceSourceRefsUniquenessMediaLicenseAndLocalTags() {
+        var refs = context.getBean(vn.smarttravel.catalog.places.repository.PlaceSourceRefRepository.class);
+        var mediaService = context.getBean(vn.smarttravel.catalog.media.service.MediaService.class);
+        var mediaRepo = context.getBean(vn.smarttravel.catalog.media.repository.MediaRepository.class);
+
+        var p1 = places.create(input("V15 Place One " + UUID.randomUUID().toString().substring(0, 6)), USER);
+        UUID pid1 = (UUID) p1.get("place_id");
+        places.update(pid1, 1L, Map.of("status", "PUBLISHED"), USER);
+        var p2 = places.create(input("V15 Place Two " + UUID.randomUUID().toString().substring(0, 6)), USER);
+        UUID pid2 = (UUID) p2.get("place_id");
+
+        String extId = "osm:node:" + Math.abs(UUID.randomUUID().hashCode());
+
+        // P5-01: upsert creates ref preserving osm:node:... format; repeat for same place is idempotent; different place throws 409.
+        var createdRef = refs.upsert(Map.of("source", "geofabrik-osm", "external_id", extId, "place_id", pid1.toString(), "batch_id", "5A-local-01"), USER);
+        assertThat(createdRef.get("external_id")).isEqualTo(extId);
+        var updatedRef = refs.upsert(Map.of("source", "geofabrik-osm", "external_id", extId, "place_id", pid1.toString(), "batch_id", "5A-local-02"), USER);
+        assertThat(updatedRef.get("source_ref_id")).isEqualTo(createdRef.get("source_ref_id"));
+        assertThat(updatedRef.get("batch_id")).isEqualTo("5A-local-02");
+        assertThatThrownBy(() -> refs.upsert(Map.of("source", "geofabrik-osm", "external_id", extId, "place_id", pid2.toString()), USER))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .hasMessageContaining("409");
+
+        // Direct DB duplicate insert must fail with UNIQUE constraint violation (23505).
+        assertThatThrownBy(() -> db.update(
+                "INSERT INTO catalog.place_source_refs(source_ref_id, source, external_id, place_id) VALUES (?, 'geofabrik-osm', ?, ?)",
+                UUID.randomUUID(), extId, pid2))
+                .isInstanceOf(org.springframework.dao.DuplicateKeyException.class);
+
+        // P5-05: media_assets stores & public place() returns author, license, source_page_url; invalid URL rejected 400.
+        byte[] validPng = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==");
+        assertThatThrownBy(() -> mediaService.upload(validPng, "image/png", USER, false, null, "Author", "CC-BY-SA-4.0", "javascript:alert(1)"))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .hasMessageContaining("400");
+        @SuppressWarnings("unchecked")
+        var uploaded = (Map<String, Object>) mediaService.upload(
+                validPng, "image/png", USER, false, null,
+                "Wikimedia Author", "CC-BY-SA-4.0", "https://commons.wikimedia.org/wiki/File:Example.jpg");
+        UUID mediaId = (UUID) uploaded.get("media_id");
+        mediaRepo.review(mediaId, USER, "APPROVED", "Licensed photo");
+        db.update("INSERT INTO catalog.place_media(place_id, media_id, alt_text, sort_order) VALUES (?, ?, 'Front gate', 0)", pid1, mediaId);
+
+        var pubPlace = vn.smarttravel.catalog.shared.web.Representations.place(places.place(pid1, true));
+        @SuppressWarnings("unchecked")
+        var mediaItems = (List<Map<String, Object>>) pubPlace.get("media");
+        assertThat(mediaItems).hasSize(1);
+        assertThat(mediaItems.getFirst().get("author")).isEqualTo("Wikimedia Author");
+        assertThat(mediaItems.getFirst().get("license")).isEqualTo("CC-BY-SA-4.0");
+        assertThat(mediaItems.getFirst().get("source_page_url")).isEqualTo("https://commons.wikimedia.org/wiki/File:Example.jpg");
+
+        // P5-5: 5 local cultural tags exist alongside existing 'heritage'.
+        var tagCodes = db.queryForList("SELECT code FROM catalog.tags WHERE code IS NOT NULL", String.class);
+        assertThat(tagCodes).contains("heritage", "di-tich", "lang-nghe", "am-thuc-dia-phuong", "chua-dinh", "trai-nghiem-dia-phuong");
     }
 }
