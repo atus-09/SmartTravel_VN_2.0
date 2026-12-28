@@ -23,7 +23,9 @@ ALTER TABLE catalog.places
   ADD COLUMN price_source_url text,
   ADD COLUMN price_source_note text,
   ADD COLUMN price_verified_at timestamptz,
-  ADD COLUMN pricing_version bigint NOT NULL DEFAULT 1 CHECK (pricing_version > 0);
+  ADD COLUMN pricing_version bigint NOT NULL DEFAULT 1 CHECK (pricing_version > 0),
+  -- Place's own price, kept while a primary offering's price is shown instead (P3-3).
+  ADD COLUMN own_pricing jsonb;
 
 ALTER TABLE catalog.offerings
   ADD COLUMN price_unit varchar(16)
