@@ -208,6 +208,20 @@
         "identity"
       ],
       "kind": "event"
+    },
+    "catalog.festival.changed.v1": {
+      "producer": "catalog",
+      "consumers": [
+        "trip"
+      ],
+      "kind": "event"
+    },
+    "trip.festival.notification.requested.v1": {
+      "producer": "trip",
+      "consumers": [
+        "identity"
+      ],
+      "kind": "event"
     }
   },
   "http_operations": {
@@ -230,6 +244,8 @@
       "revokeSession",
       "listNotifications",
       "readNotification",
+      "getNotificationPreferences",
+      "putNotificationPreferences",
       "requestDeletion",
       "adminUsers",
       "adminUserStatus",

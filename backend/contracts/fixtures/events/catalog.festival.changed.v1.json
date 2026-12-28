@@ -1,0 +1,40 @@
+{
+  "event_id": "7112705e-5078-5ddf-8f47-319cf160124a",
+  "event_type": "catalog.festival.changed.v1",
+  "schema_version": 1,
+  "aggregate_type": "festival",
+  "aggregate_id": "00000000-0000-4000-8000-000000000001",
+  "aggregate_version": 1,
+  "occurred_at": "2026-10-08T00:00:00Z",
+  "producer": "catalog",
+  "correlation_id": "00000000-0000-4000-8000-000000000001",
+  "causation_id": "00000000-0000-4000-8000-000000000001",
+  "traceparent": "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01",
+  "payload": {
+    "festival_id": "00000000-0000-4000-8000-000000000001",
+    "version": 1,
+    "change_kind": "PUBLISHED",
+    "name": "synthetic",
+    "status": "PUBLISHED",
+    "cancel_reason": "synthetic",
+    "place_id": "10000000-0000-4000-8000-000000000001",
+    "place_name": "synthetic",
+    "schedules": [
+      {
+        "schedule_id": "270275fa-b505-5d7f-bd47-3f2363a43971",
+        "starts_at": "2027-01-05T00:00:00Z",
+        "ends_at": "2027-01-05T08:00:00Z",
+        "status": "ACTIVE"
+      }
+    ],
+    "previous_destination_ids": [
+      "00000000-0000-4000-8000-000000000001"
+    ],
+    "current_destinations": [
+      {
+        "destination_id": "624187b8-c4c2-5690-bdee-7e814ec07b94",
+        "match_confidence": "CONFIRMED"
+      }
+    ]
+  }
+}

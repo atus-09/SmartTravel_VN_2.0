@@ -1,0 +1,128 @@
+{
+  "type": "object",
+  "properties": {
+    "event_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "event_type": {
+      "const": "trip.festival.notification.requested.v1"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "aggregate_type": {
+      "const": "trip"
+    },
+    "aggregate_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "aggregate_version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "producer": {
+      "const": "trip"
+    },
+    "correlation_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "causation_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    },
+    "traceparent": {
+      "type": "string",
+      "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]$"
+    },
+    "payload": {
+      "type": "object",
+      "properties": {
+        "trip_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "user_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "festival_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "festival_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "notification_kind": {
+          "type": "string",
+          "enum": [
+            "MATCHED",
+            "UPDATED",
+            "CANCELLED_ADDED_ITEM"
+          ]
+        },
+        "source_event_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "destination_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "festival_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "matched_from": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "matched_until": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "trip_id",
+        "user_id",
+        "festival_id",
+        "festival_version",
+        "notification_kind",
+        "source_event_id",
+        "destination_name",
+        "festival_name",
+        "matched_from",
+        "matched_until"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "event_id",
+    "event_type",
+    "schema_version",
+    "aggregate_type",
+    "aggregate_id",
+    "aggregate_version",
+    "occurred_at",
+    "producer",
+    "correlation_id",
+    "causation_id",
+    "traceparent",
+    "payload"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

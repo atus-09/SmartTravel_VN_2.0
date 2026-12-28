@@ -339,6 +339,33 @@
       "version": 1
     }
   },
+  "getNotificationPreferences": {
+    "path": "/api/v1/me/notification-preferences",
+    "method": "GET",
+    "status": 200,
+    "headers": {
+      "If-Match": "\"1\"",
+      "Idempotency-Key": "synthetic-fixed-key"
+    },
+    "response": {
+      "festival_notifications_enabled": false
+    }
+  },
+  "putNotificationPreferences": {
+    "path": "/api/v1/me/notification-preferences",
+    "method": "PUT",
+    "status": 200,
+    "headers": {
+      "If-Match": "\"1\"",
+      "Idempotency-Key": "synthetic-fixed-key"
+    },
+    "request": {
+      "festival_notifications_enabled": false
+    },
+    "response": {
+      "festival_notifications_enabled": false
+    }
+  },
   "requestDeletion": {
     "path": "/api/v1/me/deletion-requests",
     "method": "POST",
