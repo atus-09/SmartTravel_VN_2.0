@@ -10614,6 +10614,19 @@
                               "source_version": {
                                 "type": "integer",
                                 "minimum": 1
+                              },
+                              "price_unit": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "enum": [
+                                  "PER_PERSON",
+                                  "PER_NIGHT",
+                                  "PER_VISIT",
+                                  "PER_ITEM",
+                                  null
+                                ]
                               }
                             },
                             "required": [
@@ -11501,6 +11514,19 @@
                         "source_version": {
                           "type": "integer",
                           "minimum": 1
+                        },
+                        "price_unit": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "PER_PERSON",
+                            "PER_NIGHT",
+                            "PER_VISIT",
+                            "PER_ITEM",
+                            null
+                          ]
                         }
                       },
                       "required": [
@@ -12415,6 +12441,19 @@
                         "source_version": {
                           "type": "integer",
                           "minimum": 1
+                        },
+                        "price_unit": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "PER_PERSON",
+                            "PER_NIGHT",
+                            "PER_VISIT",
+                            "PER_ITEM",
+                            null
+                          ]
                         }
                       },
                       "required": [
@@ -13286,6 +13325,19 @@
                         "source_version": {
                           "type": "integer",
                           "minimum": 1
+                        },
+                        "price_unit": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "PER_PERSON",
+                            "PER_NIGHT",
+                            "PER_VISIT",
+                            "PER_ITEM",
+                            null
+                          ]
                         }
                       },
                       "required": [

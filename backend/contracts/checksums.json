@@ -61,14 +61,14 @@
   "fixtures/plan02-golden.json": "95df33b7809ff5414469d15b226c044a355d23f6ba783cb837ec333f262090a7",
   "fixtures/shared.json": "abe201b132a335818aa60c5878bfbc120e789f11fb55f6e104de174a511e08f7",
   "fixtures/text.txt": "827163499c6359af89a3d3caa69a76129bfef059d3fa17d2381af565d7776d9f",
-  "fixtures/trip.http.json": "94cabebb104a8e994e2565995eb9c8ba0fac4e50230f937a4297a3e3f8c3722b",
+  "fixtures/trip.http.json": "1baf7829a02490f66e853d9d4f1951cee1aab9c59259307bdca8e6af4a8d0564",
   "openapi/catalog.yaml": "541ed35cd01464fd338b55361738157560523e2bf52c5ac0c113581f8bdc1d93",
   "openapi/community.yaml": "d30f46304310535e5cc1c8ffe0540e353cbd9a1a7ca9c68f81f9e5bf08f343c7",
   "openapi/identity.yaml": "d4e4d1f48473aaf0907b6da73acde6790474f98b07042cd48846776dc665fa89",
   "openapi/ingestion.yaml": "80889ac391364247b3d45623d55258db32c6303570f6bf61fe07b050d87ae9ee",
   "openapi/intelligence.yaml": "40ea8e4b2f9e4545ea70262b7f59b986e4ee9c367e76dc8326511c9ec550b917",
   "openapi/text.txt": "110c8f71241e1e2dea48f7afca114889a08b5905b36de87ac67fd24c2f842284",
-  "openapi/trip.yaml": "fa4bc78fdeb769db866366826b2a8ae6a5f7ec8111f18bde5fca9f51f2031417",
+  "openapi/trip.yaml": "467a536b1844c729aaf0aacb7616e8e3c78aaebbce589899dd8d7c387f082443",
   "README.md": "ee5c33cb952bc13404f13ca78870b797659517ce1ae60b22449079b11771f1b1",
   "registry.json": "b84b2c1c5c58b54ca38b43703535bc8ed76bf51d8bb8c794ef0cd2a631da2d2e"
 }
