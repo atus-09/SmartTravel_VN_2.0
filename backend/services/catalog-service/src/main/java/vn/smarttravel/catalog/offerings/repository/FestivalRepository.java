@@ -187,11 +187,16 @@ public class FestivalRepository {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cancel reason is required");
         }
         var exists = db.queryForList(
-                "SELECT status FROM catalog.offerings WHERE offering_id = ? AND item_type = 'EVENT' FOR UPDATE",
+                "SELECT status, place_id, destination_id FROM catalog.offerings WHERE offering_id = ? AND item_type = 'EVENT' FOR UPDATE",
                 festivalId);
         if (exists.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Festival not found");
         }
+        var oldRow = exists.getFirst();
+        String oldStatus = Objects.toString(oldRow.get("status"), "");
+        List<String> prevDestIds = Set.of("PUBLISHED", "CANCELLED").contains(oldStatus)
+                ? offerings.matchedDestinationIds((UUID) oldRow.get("place_id"), (UUID) oldRow.get("destination_id"))
+                : List.of();
         int updated = db.update("""
                 UPDATE catalog.offerings
                 SET status = 'CANCELLED', cancel_reason = ?, cancelled_at = COALESCE(cancelled_at, now()),
@@ -199,6 +204,7 @@ public class FestivalRepository {
                 WHERE offering_id = ? AND version = ?
                 """, cleanReason, festivalId, version);
         if (updated == 0) throw new ResponseStatusException(HttpStatus.CONFLICT, "Version conflict");
+        offerings.emitFestivalChanged(festivalId, "CANCELLED", prevDestIds, false);
         return offerings.get(festivalId, false);
     }
 
@@ -210,11 +216,17 @@ public class FestivalRepository {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cancel reason is required");
         }
         var exists = db.queryForList(
-                "SELECT status FROM catalog.offerings WHERE offering_id = ? AND item_type = 'EVENT' FOR UPDATE",
+                "SELECT status, place_id, destination_id FROM catalog.offerings WHERE offering_id = ? AND item_type = 'EVENT' FOR UPDATE",
                 festivalId);
         if (exists.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Festival not found");
         }
+        var oldRow = exists.getFirst();
+        String oldStatus = Objects.toString(oldRow.get("status"), "");
+        boolean wasVisible = Set.of("PUBLISHED", "CANCELLED").contains(oldStatus);
+        List<String> prevDestIds = wasVisible
+                ? offerings.matchedDestinationIds((UUID) oldRow.get("place_id"), (UUID) oldRow.get("destination_id"))
+                : List.of();
         int bumped = db.update(
                 "UPDATE catalog.offerings SET version = version + 1, updated_at = now() WHERE offering_id = ? AND version = ?",
                 festivalId, version);
@@ -226,6 +238,9 @@ public class FestivalRepository {
                 """, cleanReason, festivalId, scheduleId);
         if (cancelled == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "ACTIVE schedule not found for festival");
+        }
+        if (wasVisible) {
+            offerings.emitFestivalChanged(festivalId, "UPDATED", prevDestIds, false);
         }
         return offerings.get(festivalId, false);
     }
