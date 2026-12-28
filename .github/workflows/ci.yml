@@ -76,6 +76,7 @@ jobs:
           node scripts/browser-phase5-local.mjs
           node scripts/browser-phase6-festivals.mjs
           node scripts/browser-phase7a-trip-festivals.mjs
+          node scripts/browser-phase7b-notifications.mjs
 
   gateway:
     needs: changes

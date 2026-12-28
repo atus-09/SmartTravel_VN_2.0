@@ -34,6 +34,7 @@ import type { Resource, TravelClient } from '../../shared/api';
 import { useAppPreferences } from '../../app/providers/AppPreferences';
 import { useToast } from '../../app/providers/ToastProvider';
 import { Button, Icon, Input, Skeleton } from '../../shared/ui';
+import { Badge } from '../../shared/ui/Badge';
 import {
   Dialog,
   DialogContent,
@@ -112,9 +113,11 @@ export interface TripWorkspacePageProps {
   travel: TravelClient;
   tripId: string;
   initialDayId?: string | null;
+  initialFestivalId?: string | null;
   suggestedPlace?: Resource | null;
   onBackToTrips: () => void;
   onDayUrlSync?: (dayId: string | null) => void;
+  onCloseFestivalDetail?: () => void;
 }
 
 interface DroppableDayTabProps {
@@ -538,11 +541,47 @@ export function TripWorkspacePage({
   suggestedPlace,
   onBackToTrips,
   onDayUrlSync,
+  initialFestivalId,
+  onCloseFestivalDetail,
 }: TripWorkspacePageProps) {
   const { locale, text } = useAppPreferences();
   const { showToast } = useToast();
 
   const ws = useTripWorkspace(travel, tripId, initialDayId, locale, onDayUrlSync);
+  const [festivalDetailId, setFestivalDetailId] = useState<string | null>(initialFestivalId ?? null);
+  const [festivalDetail, setFestivalDetail] = useState<Resource | null>(null);
+  const [festivalDetailLoading, setFestivalDetailLoading] = useState(false);
+  const [festivalDetailError, setFestivalDetailError] = useState(false);
+
+  useEffect(() => {
+    setFestivalDetailId(initialFestivalId ?? null);
+  }, [initialFestivalId]);
+
+  useEffect(() => {
+    if (!festivalDetailId) {
+      setFestivalDetail(null);
+      setFestivalDetailError(false);
+      return;
+    }
+    let active = true;
+    setFestivalDetailLoading(true);
+    setFestivalDetailError(false);
+    void travel
+      .read<Resource>('catalog', `/festivals/${encodeURIComponent(festivalDetailId)}`)
+      .then(data => {
+        if (active) setFestivalDetail(data);
+      })
+      .catch(() => {
+        if (active) {
+          setFestivalDetail(null);
+          setFestivalDetailError(true);
+        }
+      })
+      .finally(() => {
+        if (active) setFestivalDetailLoading(false);
+      });
+    return () => { active = false; };
+  }, [festivalDetailId, travel]);
   const [mobileView, setMobileView] = useState<'itinerary' | 'map'>('itinerary');
   const [mapExpanded, setMapExpanded] = useState(false);
   const [activeSheet, setActiveSheet] = useState<ActiveSheet>(null);
@@ -1724,6 +1763,91 @@ export function TripWorkspacePage({
           });
         }}
       />
+
+      {/* Festival detail deep-link dialog (?festival=<id>, incl. compact CANCELLED view P6-2/P7B-05) */}
+      <Dialog
+        open={Boolean(festivalDetailId)}
+        onOpenChange={open => {
+          if (!open) {
+            setFestivalDetailId(null);
+            onCloseFestivalDetail?.();
+          }
+        }}
+      >
+        <DialogContent
+          closeLabel={text('Đóng', 'Close')}
+          className="max-w-[480px]"
+          data-testid="trip-festival-detail-modal"
+        >
+          <DialogHeader>
+            <DialogTitle>
+              {festivalDetail
+                ? String(festivalDetail.name ?? festivalDetail.name_vi ?? text('Chi tiết lễ hội', 'Festival details'))
+                : text('Chi tiết lễ hội', 'Festival details')}
+            </DialogTitle>
+            <DialogDescription>
+              {festivalDetailLoading
+                ? text('Đang tải thông tin lễ hội...', 'Loading festival details...')
+                : festivalDetailError
+                  ? text('Không tìm thấy thông tin lễ hội này.', 'Festival details could not be loaded.')
+                  : festivalDetail?.status === 'CANCELLED'
+                    ? text('Lễ hội này đã bị hủy. Mục đã thêm trong lịch trình vẫn được giữ nguyên.', 'This festival was cancelled. Any itinerary item remains preserved.')
+                    : text('Thông tin lễ hội liên quan đến chuyến đi của bạn.', 'Festival details related to your trip.')}
+            </DialogDescription>
+          </DialogHeader>
+          {festivalDetail && (
+            <div className="mt-2 flex flex-col gap-2 text-[14px] text-[var(--color-text-primary)]">
+              <div className="flex flex-wrap items-center gap-2">
+                {festivalDetail.status === 'CANCELLED' ? (
+                  <span data-testid="trip-festival-detail-cancelled">
+                    <Badge variant="danger">{text('Đã hủy', 'Cancelled')}</Badge>
+                  </span>
+                ) : (
+                  <Badge variant="success">{text('Đang công bố', 'Published')}</Badge>
+                )}
+                {festivalDetail.place_name ? (
+                  <span className="text-[13px] text-[var(--color-text-secondary)]">
+                    {String(festivalDetail.place_name)}
+                  </span>
+                ) : null}
+              </div>
+              {festivalDetail.status === 'CANCELLED' && festivalDetail.cancel_reason ? (
+                <p className="m-0 rounded-[10px] bg-[var(--status-error-bg)] px-3 py-2 text-[13px] text-[var(--status-error-fg)]">
+                  <strong>{text('Lý do hủy: ', 'Cancellation reason: ')}</strong>
+                  {String(festivalDetail.cancel_reason)}
+                </p>
+              ) : null}
+              {festivalDetail.description ? (
+                <p className="m-0 text-[13px] text-[var(--color-text-secondary)]">
+                  {String(festivalDetail.description)}
+                </p>
+              ) : null}
+              {festivalDetail.source_url && /^https?:\/\//.test(String(festivalDetail.source_url)) ? (
+                <a
+                  href={String(festivalDetail.source_url)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[13px] font-medium text-[var(--color-link)] underline"
+                >
+                  {text('Nguồn thông tin chính thức', 'Official source')}
+                </a>
+              ) : null}
+            </div>
+          )}
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setFestivalDetailId(null);
+                onCloseFestivalDetail?.();
+              }}
+            >
+              {text('Đóng', 'Close')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Delete Trip Confirm */}
       <ConfirmDialog

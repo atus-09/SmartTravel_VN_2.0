@@ -953,7 +953,7 @@ class CatalogDatabaseTests {
         assertThat(tagCodes).contains("heritage", "di-tich", "lang-nghe", "am-thuc-dia-phuong", "chua-dinh", "trai-nghiem-dia-phuong");
     }
 
-    @Test void v16FestivalsScheduleStabilityGeoMatcherCancelAndClone() {
+    @Test void v16FestivalsScheduleStabilityGeoMatcherCancelAndClone() throws Exception {
         var taxonomy = context.getBean(TaxonomyRepository.class);
         var offerings = context.getBean(OfferingRepository.class);
         var festivals = context.getBean(vn.smarttravel.catalog.offerings.repository.FestivalRepository.class);
@@ -1100,5 +1100,26 @@ class CatalogDatabaseTests {
         assertThat(festivals.getPublic(festId).get("cancel_reason")).isEqualTo("Thời tiết xấu");
         assertThatThrownBy(() -> festivals.getPublic(clonedId))
                 .isInstanceOf(org.springframework.web.server.ResponseStatusException.class).hasMessageContaining("404");
+
+        // Phase 7B PR 2 (X2, X7): verify catalog.festival.changed.v1 outbox events & revert-to-DRAFT emits HIDDEN with empty current_destinations.
+        var ec = new vn.smarttravel.catalog.infrastructure.transport.service.EventContracts();
+        var om = new com.fasterxml.jackson.databind.ObjectMapper();
+        var emitted = db.queryForList(
+                "SELECT aggregate_type, payload::text AS payload FROM catalog.outbox_events WHERE event_type='catalog.festival.changed.v1' AND aggregate_id=? ORDER BY aggregate_version ASC",
+                festId.toString());
+        assertThat(emitted).isNotEmpty();
+        assertThat(emitted).allSatisfy(row -> assertThat(row.get("aggregate_type")).isEqualTo("festival"));
+        for (var row : emitted) {
+            ec.validateOutbound(om.readTree(row.get("payload").toString()));
+        }
+        assertThat(emitted.getLast().get("payload").toString()).contains("\"CANCELLED\"").contains("Thời tiết xấu");
+        offerings.update(hcmcFestId, 1L, Map.of("status", "DRAFT"));
+        var draftEvt = db.queryForObject(
+                "SELECT payload::text FROM catalog.outbox_events WHERE event_type='catalog.festival.changed.v1' AND aggregate_id=? ORDER BY aggregate_version DESC LIMIT 1",
+                String.class, hcmcFestId.toString());
+        var draftNode = om.readTree(draftEvt);
+        ec.validateOutbound(draftNode);
+        assertThat(draftNode.path("payload").path("status").asText()).isEqualTo("HIDDEN");
+        assertThat(draftNode.path("payload").path("current_destinations")).isEmpty();
     }
 }

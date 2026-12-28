@@ -208,10 +208,97 @@ public class OfferingRepository {
             db.update("UPDATE catalog.offerings SET is_primary=true WHERE offering_id=?", id);
         }
         var created = get(id, false);
+        if ("EVENT".equals(type) && Set.of("PUBLISHED", "CANCELLED").contains(initialStatus)) {
+            emitFestivalChanged(id, initialStatus, List.of(), false);
+        }
         if (place != null && ("PUBLISHED".equals(initialStatus) || isPrimary)) {
             events.syncPrimaryOfferingPricing(place, isPrimary ? created : null);
         }
         return created;
+    }
+
+    private Set<UUID> expandUnitsForDestination(UUID destinationId) {
+        return new HashSet<>(db.queryForList("""
+                WITH RECURSIVE g AS (
+                  SELECT geographic_unit_id FROM catalog.destination_geo WHERE destination_id = ?
+                  UNION
+                  SELECT u.geographic_unit_id FROM catalog.geographic_units u JOIN g ON u.parent_id = g.geographic_unit_id
+                )
+                SELECT geographic_unit_id FROM g
+                """, UUID.class, destinationId));
+    }
+
+    List<Map<String, Object>> matchPublishedDestinations(UUID placeId, UUID festivalDestId) {
+        UUID placeGeo = null;
+        if (placeId != null) {
+            var geoRows = db.queryForList("SELECT geographic_unit_id FROM catalog.places WHERE place_id = ?", UUID.class, placeId);
+            if (!geoRows.isEmpty()) placeGeo = geoRows.getFirst();
+        }
+        Set<UUID> festDestUnits = (placeGeo == null && festivalDestId != null) ? expandUnitsForDestination(festivalDestId) : Set.of();
+        var destIds = db.queryForList("SELECT destination_id FROM catalog.destinations WHERE status = 'PUBLISHED' ORDER BY destination_id", UUID.class);
+        var matched = new ArrayList<Map<String, Object>>();
+        for (UUID did : destIds) {
+            String conf = vn.smarttravel.catalog.offerings.support.FestivalGeoMatcher.match(placeGeo, festDestUnits, expandUnitsForDestination(did));
+            if (conf != null) {
+                matched.add(Map.of("destination_id", did.toString(), "match_confidence", conf));
+            }
+        }
+        return matched;
+    }
+
+    List<String> matchedDestinationIds(UUID placeId, UUID festivalDestId) {
+        return matchPublishedDestinations(placeId, festivalDestId).stream()
+                .map(m -> Objects.toString(m.get("destination_id")))
+                .toList();
+    }
+
+    /** Emits self-contained catalog.festival.changed.v1 outbox event (Plan 02 Phase 7B PR 2, X2, X7). */
+    void emitFestivalChanged(UUID offeringId, String changeKind, List<String> previousDestIds, boolean clearCurrentDestinations) {
+        var rows = db.queryForList("""
+                SELECT o.*, p.name_vi AS place_name
+                FROM catalog.offerings o
+                LEFT JOIN catalog.places p ON p.place_id = o.place_id
+                WHERE o.offering_id = ? AND o.item_type = 'EVENT'
+                """, offeringId);
+        if (rows.isEmpty()) return;
+        var row = rows.getFirst();
+        UUID placeId = (UUID) row.get("place_id");
+        UUID destId = (UUID) row.get("destination_id");
+        long version = ((Number) row.get("version")).longValue();
+        String rawStatus = Objects.toString(row.get("status"), "HIDDEN");
+        String eventStatus = "DRAFT".equals(rawStatus) ? "HIDDEN" : rawStatus;
+
+        var schedRows = db.queryForList("""
+                SELECT schedule_id, starts_at, ends_at, status
+                FROM catalog.offering_schedules
+                WHERE offering_id = ?
+                ORDER BY starts_at, schedule_id
+                """, offeringId);
+        var schedules = new ArrayList<Map<String, Object>>(schedRows.size());
+        for (var s : schedRows) {
+            var entry = new LinkedHashMap<String, Object>();
+            entry.put("schedule_id", s.get("schedule_id").toString());
+            entry.put("starts_at", ((Timestamp) s.get("starts_at")).toInstant().toString());
+            entry.put("ends_at", ((Timestamp) s.get("ends_at")).toInstant().toString());
+            entry.put("status", Objects.toString(s.get("status"), "ACTIVE"));
+            schedules.add(entry);
+        }
+
+        var currentDests = clearCurrentDestinations ? List.<Map<String, Object>>of() : matchPublishedDestinations(placeId, destId);
+        String name = Objects.toString(row.get("name_vi"), "").trim();
+        var payload = new LinkedHashMap<String, Object>();
+        payload.put("festival_id", offeringId.toString());
+        payload.put("version", version);
+        payload.put("change_kind", changeKind);
+        payload.put("name", name.isEmpty() ? "Lễ hội địa phương" : name);
+        payload.put("status", eventStatus);
+        payload.put("cancel_reason", row.get("cancel_reason"));
+        payload.put("place_id", placeId == null ? null : placeId.toString());
+        payload.put("place_name", row.get("place_name"));
+        payload.put("schedules", schedules);
+        payload.put("previous_destination_ids", previousDestIds == null ? List.of() : previousDestIds);
+        payload.put("current_destinations", currentDests);
+        events.emit("catalog.festival.changed.v1", offeringId, version, payload);
     }
 
     private record ScheduleEntry(UUID existingId, Timestamp startsAt, Timestamp endsAt, String timezone) {}
@@ -327,8 +414,12 @@ public class OfferingRepository {
     public Map<String, Object> update(UUID id, long version, Map<String, Object> body) {
         UserMutationFence.acquireAuthenticated(db);
         var row = get(id, false);
+        String oldType = Objects.toString(row.get("item_type"), "");
+        String oldStatus = Objects.toString(row.get("status"), "DRAFT");
         UUID oldPlace = (UUID) row.get("place_id");
         UUID oldDestination = (UUID) row.get("destination_id");
+        boolean wasVisibleEvent = "EVENT".equals(oldType) && Set.of("PUBLISHED", "CANCELLED").contains(oldStatus);
+        List<String> prevDestIds = wasVisibleEvent ? matchedDestinationIds(oldPlace, oldDestination) : List.of();
         UUID place = body.containsKey("place_id") ? optional(body.get("place_id")) : oldPlace;
         UUID destination = body.containsKey("destination_id") ? optional(body.get("destination_id")) : oldDestination;
         anchors(place, destination);
@@ -419,6 +510,15 @@ public class OfferingRepository {
         syncSchedules(id, body, false);
         publishable(id, nextStatus);
         var updated = get(id, false);
+        if ("EVENT".equals(type) || wasVisibleEvent) {
+            if ("PUBLISHED".equals(nextStatus)) {
+                emitFestivalChanged(id, "PUBLISHED".equals(oldStatus) ? "UPDATED" : "PUBLISHED", prevDestIds, false);
+            } else if ("CANCELLED".equals(nextStatus)) {
+                emitFestivalChanged(id, "CANCELLED", prevDestIds, false);
+            } else if (wasVisibleEvent) {
+                emitFestivalChanged(id, "ARCHIVED".equals(nextStatus) ? "ARCHIVED" : "HIDDEN", prevDestIds, true);
+            }
+        }
         if (oldPlace != null && !oldPlace.equals(place)) events.syncPrimaryOfferingPricing(oldPlace, null);
         if (place != null) events.syncPrimaryOfferingPricing(place, nextPrimary ? updated : null);
         return updated;

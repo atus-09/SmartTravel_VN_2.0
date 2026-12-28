@@ -4,20 +4,25 @@ import type { Page, Resource, TravelClient } from '../../shared/api';
 import { cn } from '../../shared/lib/cn';
 import { EmptyState, ErrorState, PageHeader, StatusBadge } from '../../shared/patterns';
 import { Badge, Button, Card, CardContent, Icon } from '../../shared/ui';
+import { Switch } from '../../shared/ui/Switch';
 import { Tabs, TabsList, TabsTrigger } from '../../shared/ui/Tabs';
 
 export interface NotificationPanelProps {
   travel: TravelClient;
   busy?: boolean;
+  onOpenTripFestival?: (tripId: string, festivalId?: string | null) => void;
 }
 
-export function NotificationPanel({ travel, busy = false }: NotificationPanelProps) {
+export function NotificationPanel({ travel, busy = false, onOpenTripFestival }: NotificationPanelProps) {
   const { text, locale } = useAppPreferences();
   const [notifications, setNotifications] = useState<Resource[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const [cursor, setCursor] = useState<string | null>(null);
-  const [categoryFilter, setCategoryFilter] = useState<'ALL' | 'KYC' | 'CONTRIBUTE' | 'REVIEW'>('ALL');
+  const [categoryFilter, setCategoryFilter] = useState<'ALL' | 'TRIP' | 'KYC' | 'CONTRIBUTE' | 'REVIEW'>('ALL');
+  const [festivalNotifEnabled, setFestivalNotifEnabled] = useState(true);
+  const [prefsBusy, setPrefsBusy] = useState(false);
+  const [prefsError, setPrefsError] = useState(false);
 
   async function loadNotifications(next?: string) {
     setLoading(true);
@@ -48,7 +53,42 @@ export function NotificationPanel({ travel, busy = false }: NotificationPanelPro
 
   useEffect(() => {
     void loadNotifications();
+    let active = true;
+    void travel
+      .read<{ festival_notifications_enabled?: boolean }>('identity', '/me/notification-preferences')
+      .then(data => {
+        if (active && typeof data?.festival_notifications_enabled === 'boolean') {
+          setFestivalNotifEnabled(data.festival_notifications_enabled);
+        }
+      })
+      .catch(() => {
+        // Keep default enabled state when preference endpoint is unavailable
+      });
+    return () => { active = false; };
   }, [travel]);
+
+  async function handleToggleFestivalNotifications(next: boolean) {
+    const prev = festivalNotifEnabled;
+    setFestivalNotifEnabled(next);
+    setPrefsBusy(true);
+    setPrefsError(false);
+    try {
+      const updated = await travel.mutate<{ festival_notifications_enabled?: boolean }>(
+        'identity',
+        '/me/notification-preferences',
+        { festival_notifications_enabled: next },
+        'PUT',
+      );
+      if (typeof updated?.festival_notifications_enabled === 'boolean') {
+        setFestivalNotifEnabled(updated.festival_notifications_enabled);
+      }
+    } catch {
+      setFestivalNotifEnabled(prev);
+      setPrefsError(true);
+    } finally {
+      setPrefsBusy(false);
+    }
+  }
 
   async function handleMarkAsRead(notif: Resource) {
     const id = String(notif.id ?? notif.notification_id ?? '');
@@ -124,12 +164,45 @@ export function NotificationPanel({ travel, busy = false }: NotificationPanelPro
         }
       />
 
+      <Card kind="panel">
+        <CardContent className="mt-0 flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <label
+              htmlFor="festival-notifications-switch"
+              className="text-[14px] leading-[20px] font-semibold text-[var(--color-heading)]"
+            >
+              {text('Thông báo lễ hội theo chuyến đi', 'Trip festival notifications')}
+            </label>
+            <p className="m-0 mt-0.5 text-[12px] leading-[18px] text-[var(--color-text-secondary)]">
+              {text(
+                'Nhận thông báo trong ứng dụng khi lễ hội trùng lịch trình được công bố, cập nhật hoặc hủy.',
+                'Receive in-app alerts when matching festivals are published, updated, or cancelled.',
+              )}
+            </p>
+            {prefsError && (
+              <p role="alert" className="m-0 mt-1 text-[12px] text-[var(--status-error-fg)]">
+                {text('Chưa lưu được cài đặt thông báo. Vui lòng thử lại.', 'Could not save notification setting. Please retry.')}
+              </p>
+            )}
+          </div>
+          <Switch
+            id="festival-notifications-switch"
+            data-testid="festival-notif-switch"
+            checked={festivalNotifEnabled}
+            disabled={prefsBusy || busy}
+            aria-label={text('Bật hoặc tắt thông báo lễ hội', 'Toggle festival notifications')}
+            onCheckedChange={checked => void handleToggleFestivalNotifications(checked)}
+          />
+        </CardContent>
+      </Card>
+
       <Tabs
         value={categoryFilter}
-        onValueChange={v => setCategoryFilter(v as 'ALL' | 'KYC' | 'CONTRIBUTE' | 'REVIEW')}
+        onValueChange={v => setCategoryFilter(v as 'ALL' | 'TRIP' | 'KYC' | 'CONTRIBUTE' | 'REVIEW')}
       >
         <TabsList aria-label={text('Lọc thông báo theo loại', 'Filter notifications by category')}>
           <TabsTrigger value="ALL">{text('Tất cả', 'All')}</TabsTrigger>
+          <TabsTrigger value="TRIP">{text('Chuyến đi & Lễ hội', 'Trips & Festivals')}</TabsTrigger>
           <TabsTrigger value="KYC">{text('KYC', 'KYC')}</TabsTrigger>
           <TabsTrigger value="CONTRIBUTE">{text('Đóng góp', 'Contributions')}</TabsTrigger>
           <TabsTrigger value="REVIEW">{text('Đánh giá', 'Reviews')}</TabsTrigger>
@@ -220,8 +293,8 @@ export function NotificationPanel({ travel, busy = false }: NotificationPanelPro
                       </div>
                     )}
 
-                    {!isRead && (
-                      <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!isRead && (
                         <Button
                           type="button"
                           variant="outline"
@@ -231,8 +304,24 @@ export function NotificationPanel({ travel, busy = false }: NotificationPanelPro
                         >
                           {text('Đánh dấu đã đọc', 'Mark as read')}
                         </Button>
-                      </div>
-                    )}
+                      )}
+                      {onOpenTripFestival && cat === 'TRIP' && Boolean(notif.trip_id ?? notif.object_id) && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          data-testid="notif-open-trip-festival"
+                          onClick={() => {
+                            const tid = String(notif.trip_id ?? notif.object_id ?? '');
+                            const fid = notif.festival_id ? String(notif.festival_id) : null;
+                            if (!isRead) void handleMarkAsRead(notif);
+                            onOpenTripFestival(tid, fid);
+                          }}
+                        >
+                          {text('Xem chuyến đi & lễ hội', 'View trip & festival')}
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 </CardContent>
               </Card>

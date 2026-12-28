@@ -423,6 +423,10 @@ test('routes resolve two-tier trip workspace /chuyen-di/:tripId and ?ngay=:dayId
     { section: 'Chuyến đi', canonicalUrl: '/chuyen-di/trip-abc?ngay=day-2#goi-y-lich-trinh', tripId: 'trip-abc', dayId: 'day-2' },
   );
   assert.deepEqual(
+    resolveRoute({ pathname: '/chuyen-di/trip-abc', search: '?festival=fest-9', hash: '' }),
+    { section: 'Chuyến đi', canonicalUrl: '/chuyen-di/trip-abc?festival=fest-9', tripId: 'trip-abc', dayId: null, festivalId: 'fest-9' },
+  );
+  assert.deepEqual(
     resolveRoute({ pathname: '/chuyen-di/trip-abc/extra', search: '', hash: '' }),
     { section: null, canonicalUrl: null },
   );
