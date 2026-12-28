@@ -427,3 +427,19 @@ test('routes resolve two-tier trip workspace /chuyen-di/:tripId and ?ngay=:dayId
     { section: null, canonicalUrl: null },
   );
 });
+
+test('public festival GET endpoints retry anonymously without bearer token (P6-09)', async () => {
+  const seen = [];
+  const api = new ApiClient({
+    fetchImpl: async (url, init) => {
+      seen.push({ url, auth: init.headers.Authorization });
+      if (seen.length === 1 || seen.length === 3) return new Response('{}', { status: 503 });
+      return response({ items: [], next_cursor: null });
+    },
+  });
+  await api.request('catalog', '/api/v1/festivals?from=2027-01-01&to=2027-01-31');
+  await api.request('catalog', '/api/v1/places/10000000-0000-4000-8000-000000000001/festivals');
+  await api.request('catalog', '/api/v1/festivals/10000000-0000-4000-8000-000000000002');
+  assert.ok(seen.length >= 4, `expected retry on public festival GET, got ${seen.length}`);
+  assert.ok(seen.every(r => !r.auth));
+});

@@ -311,8 +311,8 @@ export function AppContent() {
         {activeSection === 'Quản trị' && (() => {
           const params = new URLSearchParams(resolvedSearch);
           const rawTab = params.get('tab');
-          const initialTab = rawTab && ['approval', 'moderation', 'users', 'catalog', 'ingestion', 'media', 'ranking', 'all'].includes(rawTab) && (rawTab !== 'ranking' || aiEnabled)
-            ? (rawTab as 'approval' | 'moderation' | 'users' | 'catalog' | 'ingestion' | 'media' | 'ranking' | 'all')
+          const initialTab = rawTab && ['approval', 'moderation', 'users', 'catalog', 'festivals', 'ingestion', 'media', 'ranking', 'all'].includes(rawTab) && (rawTab !== 'ranking' || aiEnabled)
+            ? (rawTab as 'approval' | 'moderation' | 'users' | 'catalog' | 'festivals' | 'ingestion' | 'media' | 'ranking' | 'all')
             : 'approval';
           const initialApprovalSubTab = params.get('sub') === 'contribute' ? 'contribute' : 'kyc';
           return (

@@ -100,4 +100,25 @@ class GatewayHttpTests {
                             .isNotIn(401, 403));
         }
     }
+
+    @Test
+    void festivalPublicReadAndAdminProtectedAtGateway() {
+        for (String path : java.util.List.of(
+                "/api/catalog/api/v1/festivals",
+                "/api/catalog/api/v1/festivals/00000000-0000-4000-8000-000000000001",
+                "/api/catalog/api/v1/places/00000000-0000-4000-8000-000000000001/festivals")) {
+            client.get().uri(path)
+                    .exchange()
+                    .expectStatus().value(status -> org.assertj.core.api.Assertions.assertThat(status)
+                            .isNotIn(401, 403));
+        }
+        client.post().uri("/api/catalog/api/v1/admin/festivals/00000000-0000-4000-8000-000000000001/cancel")
+                .bodyValue("{}")
+                .exchange()
+                .expectStatus().isUnauthorized();
+        client.post().uri("/api/catalog/api/v1/admin/festivals/00000000-0000-4000-8000-000000000001/clone-next-year")
+                .bodyValue("{}")
+                .exchange()
+                .expectStatus().isUnauthorized();
+    }
 }

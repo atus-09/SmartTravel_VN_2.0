@@ -52,6 +52,7 @@ jobs:
       - run: node --test scripts/location-search-test.mjs
       - run: node --test scripts/price-overlap-test.mjs
       - run: node --test scripts/opening-hours-test.mjs
+      - run: node --test scripts/festival-date-test.mjs
       - run: node scripts/nearby-ranking-test.mjs
       - run: npm run build
       - run: npm audit --omit=dev --audit-level=high
@@ -73,6 +74,7 @@ jobs:
           node scripts/browser-progressive-ranking.mjs
           node scripts/browser-phase4-recommendations.mjs
           node scripts/browser-phase5-local.mjs
+          node scripts/browser-phase6-festivals.mjs
 
   gateway:
     needs: changes

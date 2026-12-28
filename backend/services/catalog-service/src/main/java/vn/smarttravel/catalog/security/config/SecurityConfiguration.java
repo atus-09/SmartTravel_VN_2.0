@@ -26,7 +26,7 @@ public class SecurityConfiguration {
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/v1/media/*", "/api/v1/contribute-files/*").permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/v1/places/contribute/mine", "/api/v1/me/place-contributions", "/api/v1/contribute-licenses/*").authenticated()
-                        .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/v1/places", "/api/v1/places/**", "/api/v1/categories", "/api/v1/tags", "/api/v1/amenities", "/api/v1/destinations", "/api/v1/geographic-units", "/api/v1/offerings").permitAll()
+                        .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/v1/places", "/api/v1/places/**", "/api/v1/categories", "/api/v1/tags", "/api/v1/amenities", "/api/v1/destinations", "/api/v1/geographic-units", "/api/v1/offerings", "/api/v1/festivals", "/api/v1/festivals/**").permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(errors -> errors
                         .authenticationEntryPoint((request, response, error) -> writeError(response, 401, "UNAUTHORIZED"))

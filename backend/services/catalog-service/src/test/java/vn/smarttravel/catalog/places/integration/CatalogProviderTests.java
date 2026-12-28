@@ -69,6 +69,36 @@ class CatalogProviderTests {
         var pubPlaceOffers=http("GET","/api/v1/places/"+place+"/offerings",null,200,null);
         pubPlaceOffers.path("items").forEach(item->assertThat(item.has("price_source_note")).isFalse());
         http("DELETE",offer,null,204,2L);
+        // Phase 6 festival contract coverage + P6-01/P6-02/P6-07 checks.
+        var festBody=new LinkedHashMap<String,Object>();
+        festBody.put("place_id",place);festBody.put("type","EVENT");festBody.put("name","Provider festival");festBody.put("description","Festival desc");
+        festBody.put("price_min",10000);festBody.put("price_max",50000);festBody.put("price_unit","PER_TICKET");festBody.put("price_status","VERIFIED");
+        festBody.put("price_source_url","https://example.invalid/ticket");festBody.put("price_verified_at","2026-10-08T00:00:00Z");
+        festBody.put("source_url","https://example.invalid/fest");festBody.put("lunar_note","Rằm tháng Giêng");festBody.put("currency","VND");
+        festBody.put("schedules",List.of(Map.of("starts_at","2028-01-05T00:00:00Z","ends_at","2028-01-06T00:00:00Z","timezone","Asia/Ho_Chi_Minh")));
+        var festCreated=http("POST","/api/v1/admin/offerings",festBody,201,null);
+        String festId=festCreated.path("offering_id").asText();
+        String schedId=festCreated.path("schedules").get(0).path("schedule_id").asText();
+        http("PATCH","/api/v1/admin/offerings/"+festId,Map.of("status","PUBLISHED"),200,1L);
+        http("GET","/api/v1/festivals?from=2028-01-01&to=2028-01-31",null,200,null);
+        http("GET","/api/v1/places/"+place+"/festivals",null,200,null);
+        var festDetail=http("GET","/api/v1/festivals/"+festId,null,200,null);
+        assertThat(festDetail.path("status").asText()).isEqualTo("PUBLISHED");
+        var clonedFest=http("POST","/api/v1/admin/festivals/"+festId+"/clone-next-year",Map.of(),201,null);
+        String clonedFestId=clonedFest.path("offering_id").asText();
+        assertThat(clonedFest.path("lunar_note").asText()).isEqualTo("Rằm tháng Giêng");
+        http("POST","/api/v1/admin/festivals/"+festId+"/schedules/"+schedId+"/cancel",Map.of("reason","Rescheduled"),200,2L);
+        http("POST","/api/v1/admin/festivals/"+festId+"/cancel",Map.of("reason","Weather"),200,3L);
+        var cancelledDetail=http("GET","/api/v1/festivals/"+festId,null,200,null);
+        assertThat(cancelledDetail.path("status").asText()).isEqualTo("CANCELLED");
+        assertThat(cancelledDetail.path("cancel_reason").asText()).isEqualTo("Weather");
+        var nonAdminCancel=MockMvcRequestBuilders.post("/api/v1/admin/festivals/"+festId+"/cancel")
+                .with(jwt().jwt(j->j.subject(OTHER).claim("roles",List.of("USER")).claim("scope","catalog:read")))
+                .header("If-Match","\"4\"").header("Idempotency-Key",UUID.randomUUID().toString())
+                .contentType("application/json").content(JSON.writeValueAsBytes(Map.of("reason","unauthorized")));
+        assertThat(mvc.perform(nonAdminCancel).andReturn().getResponse().getStatus()).isEqualTo(403);
+        http("DELETE","/api/v1/admin/offerings/"+clonedFestId,null,204,1L);
+        http("DELETE","/api/v1/admin/offerings/"+festId,null,204,4L);
         String business=http("POST","/api/v1/businesses",Map.of("name","x".repeat(1024)),201,null).path("business_id").asText();String b="/api/v1/businesses/"+business;
         http("GET","/api/v1/businesses",null,200,null);http("GET",b,null,200,null);http("PATCH",b,Map.of("name","Edited business"),200,1L);
         String member=http("POST",b+"/members",Map.of("role","OWNER"),201,null).path("member_id").asText();http("GET",b+"/members",null,200,null);http("GET",b+"/members/"+member,null,200,null);http("PATCH",b+"/members/"+member,Map.of("role","OWNER"),200,1L);

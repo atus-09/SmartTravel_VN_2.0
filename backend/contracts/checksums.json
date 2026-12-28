@@ -28,7 +28,7 @@
   "extensions/auth-policy-and-internal-contributions.openapi.json": "e02b6df0ae896d71c25028881b13f04b8a3d6a5936e6ad7ee13e53a6eaa6c4aa",
   "extensions/business-kyc-contribute-admin.openapi.json": "360a9198f80082e757940a18914c0da591b84446f4803a2774063ec0c861b7e5",
   "extensions/trip-planner.openapi.json": "09951ad032cc3173128240c68fefb3e349c603572168ce6f8dd05a8125a3eaca",
-  "fixtures/catalog.http.json": "b7cbd78147ae867ff7dd54c1fac5376da987d123395d482254d3412cfd24c533",
+  "fixtures/catalog.http.json": "b945fa60fa5a1fe06a4311e7005d6d3068e5dc3a6e0a3bbe182035c5b86c4126",
   "fixtures/community.http.json": "73322e84837daf1ac2a1648e852b0b1188a043ea2b4b92225ed00b949b3de0a5",
   "fixtures/events/catalog.business-claim.reviewed.v1.json": "53a4f9fe11e35a667a822e2d2e906dd959eed44b66b7925e335053b790cf206d",
   "fixtures/events/catalog.category.changed.v1.json": "a4c4d8521314478bf9bde1240914588a13def8b1ada303f3efbc342713de9fa3",
@@ -64,7 +64,7 @@
   "fixtures/shared.json": "abe201b132a335818aa60c5878bfbc120e789f11fb55f6e104de174a511e08f7",
   "fixtures/text.txt": "827163499c6359af89a3d3caa69a76129bfef059d3fa17d2381af565d7776d9f",
   "fixtures/trip.http.json": "cd980b26202146d86866867022f9ec20494e33dedc458e12b1a01854468928b2",
-  "openapi/catalog.yaml": "6d2e85f065c0ba82d268ef29314035b4e0d45e1df6355c7bcda87bd30f3e497d",
+  "openapi/catalog.yaml": "5504b03ebc2462ecdd1045447921de6da64653cb642d5b7a8e1b2c214acf7b5b",
   "openapi/community.yaml": "d30f46304310535e5cc1c8ffe0540e353cbd9a1a7ca9c68f81f9e5bf08f343c7",
   "openapi/identity.yaml": "d4e4d1f48473aaf0907b6da73acde6790474f98b07042cd48846776dc665fa89",
   "openapi/ingestion.yaml": "80889ac391364247b3d45623d55258db32c6303570f6bf61fe07b050d87ae9ee",
@@ -72,5 +72,5 @@
   "openapi/text.txt": "110c8f71241e1e2dea48f7afca114889a08b5905b36de87ac67fd24c2f842284",
   "openapi/trip.yaml": "94b5c548713caab4cce5fe8a5facb75310faeaa70b18bd6c9c680f53e8ce9c83",
   "README.md": "ee5c33cb952bc13404f13ca78870b797659517ce1ae60b22449079b11771f1b1",
-  "registry.json": "47fb508e273474f14049835dc2e606ba5d1e760fe9993da337672dedfa43f7e7"
+  "registry.json": "6be24fd8b02e3e93e05391916af13970fa283a0d05651b8c2cfb3ca4995a5d05"
 }
