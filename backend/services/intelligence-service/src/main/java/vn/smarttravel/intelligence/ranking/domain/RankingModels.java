@@ -8,8 +8,32 @@ public final class RankingModels {
     private RankingModels() {}
 
     public enum BudgetBasis {
-        PER_PERSON, PER_VISIT, OFFERING
+        PER_PERSON, PER_VISIT
     }
+
+    public enum PriceUnit {
+        PER_ITEM, PER_PERSON, PER_TICKET, PER_VISIT, PER_NIGHT
+    }
+
+    public enum PriceStatus {
+        UNKNOWN, FREE, VERIFIED
+    }
+
+    public enum PriceMatchMode {
+        LEGACY, OVERLAP
+    }
+
+    public record PricingEntry(
+            UUID offeringId,
+            boolean isPrimary,
+            Double priceMin,
+            Double priceMax,
+            String currency,
+            PriceUnit priceUnit,
+            PriceStatus priceStatus,
+            String sourceUrl,
+            Instant verifiedAt
+    ) {}
 
     public enum UnknownPricePolicy {
         EXCLUDE, ALLOW
@@ -153,8 +177,51 @@ public final class RankingModels {
             List<OpeningShift> openingHours,
             Instant firstObservedAt,
             Instant asOf,
-            UUID sourceId
+            UUID sourceId,
+            boolean hasPricingProjection,
+            List<PricingEntry> pricingEntries
     ) {
+        public PlaceSnapshot {
+            pricingEntries = pricingEntries == null ? List.of() : List.copyOf(pricingEntries);
+        }
+
+        public PlaceSnapshot(
+                UUID placeId,
+                long catalogVersion,
+                long ratingVersion,
+                String status,
+                String name,
+                String nameEn,
+                String address,
+                String description,
+                Set<UUID> categoryIds,
+                UUID geographicUnitId,
+                Set<UUID> destinationIds,
+                Set<String> structuredTags,
+                Set<String> confirmedAbsentTags,
+                Double priceMin,
+                Double priceMax,
+                String currency,
+                BudgetBasis priceBasis,
+                Double latitude,
+                Double longitude,
+                long approvedRatingCount,
+                double approvedRatingSum,
+                long uniquePopularityUsers30d,
+                boolean popularityPipelineActive,
+                SpaceType spaceType,
+                List<OpeningShift> openingHours,
+                Instant firstObservedAt,
+                Instant asOf,
+                UUID sourceId
+        ) {
+            this(placeId, catalogVersion, ratingVersion, status, name, nameEn, address, description,
+                    categoryIds, geographicUnitId, destinationIds, structuredTags, confirmedAbsentTags,
+                    priceMin, priceMax, currency, priceBasis, latitude, longitude,
+                    approvedRatingCount, approvedRatingSum, uniquePopularityUsers30d, popularityPipelineActive,
+                    spaceType, openingHours, firstObservedAt, asOf, sourceId, false, List.of());
+        }
+
         public Double approvedRatingAvg() {
             if (approvedRatingCount <= 0) return null;
             return approvedRatingSum / approvedRatingCount;
@@ -216,8 +283,45 @@ public final class RankingModels {
             boolean excludeClosed,
             boolean includeUnknownPrice,
             String weatherConditionOverride,
-            Instant now
+            Instant now,
+            PriceUnit priceUnit,
+            PriceMatchMode priceMatch,
+            boolean freeOnly
     ) {
+        public RankingRequest(
+                int topN,
+                String currency,
+                BudgetBasis budgetBasis,
+                UUID destinationId,
+                UUID geographicUnitId,
+                Set<UUID> expandedGeoUnitIds,
+                Set<UUID> categoryIds,
+                Set<String> hardTags,
+                Map<String, Double> softPreferences,
+                Double minBudget,
+                Double maxBudget,
+                Double minRating,
+                SpaceType requiredSpace,
+                Double originLat,
+                Double originLon,
+                Double maxDistanceKm,
+                String visitTimeSlot,
+                Integer visitDayOfWeek,
+                Integer visitStartMinute,
+                Integer visitEndMinute,
+                String timezone,
+                boolean excludeClosed,
+                boolean includeUnknownPrice,
+                String weatherConditionOverride,
+                Instant now
+        ) {
+            this(topN, currency, budgetBasis, destinationId, geographicUnitId, expandedGeoUnitIds,
+                    categoryIds, hardTags, softPreferences, minBudget, maxBudget, minRating, requiredSpace,
+                    originLat, originLon, maxDistanceKm, visitTimeSlot, visitDayOfWeek, visitStartMinute,
+                    visitEndMinute, timezone, excludeClosed, includeUnknownPrice, weatherConditionOverride, now,
+                    null, PriceMatchMode.LEGACY, false);
+        }
+
         public boolean hasOrigin() {
             return originLat != null && originLon != null && Double.isFinite(originLat) && Double.isFinite(originLon);
         }

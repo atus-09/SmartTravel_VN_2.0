@@ -47,27 +47,46 @@ DEST_WRITE = obj({'name': S, 'geographic_unit_ids': arr(U), 'aliases': arr(S), '
 DEST_WRITE['minProperties'] = 1
 DEST = DEST_EVENT
 HOURS = obj({'weekday': {'type':'integer','minimum':0,'maximum':6}, 'open': {'type':'string','pattern':'^([01][0-9]|2[0-3]):[0-5][0-9]$'}, 'close': {'type':'string','pattern':'^([01][0-9]|2[0-3]):[0-5][0-9]$'}, 'overnight': B})
-PRICE_UNIT = {'type': ['string', 'null'], 'enum': ['PER_PERSON', 'PER_NIGHT', 'PER_VISIT', 'PER_ITEM', None]}
+PRICE_UNIT = {'type': ['string', 'null'], 'enum': ['PER_ITEM', 'PER_PERSON', 'PER_TICKET', 'PER_VISIT', 'PER_NIGHT', None]}
+PRICE_STATUS = enum('UNKNOWN', 'FREE', 'VERIFIED')
+NULLABLE_PRICE = {'type': ['number', 'null'], 'minimum': 0}
+NULLABLE_TEXT = {'type': ['string', 'null'], 'maxLength': 1024}
+NULLABLE_TS = {'type': ['string', 'null'], 'format': 'date-time'}
 PLACE = obj({'place_id': U, 'name': S, 'name_en': {'type':['string','null'],'maxLength':240}, 'address': S,
     'description': {'type':['string','null']}, 'status': enum('DRAFT','PUBLISHED','HIDDEN','ARCHIVED'), 'version': V,
     **POINT['properties'], 'category_ids': arr(U), 'tag_ids': arr(U), 'amenity_ids': arr(U), 'geographic_unit_id': U,
-    'destination_ids': arr(U), 'price': {'type':['number','null'],'minimum':0},
-    'price_min': {'type':['number','null'],'minimum':0}, 'price_max': {'type':['number','null'],'minimum':0},
+    'destination_ids': arr(U), 'price': NULLABLE_PRICE,
+    'price_min': NULLABLE_PRICE, 'price_max': NULLABLE_PRICE,
     'rating_avg': {'type':['number','null'],'minimum':0,'maximum':5},
     'review_count': {'type':['integer','null'],'minimum':0}, 'currency': enum('VND'),
     'opening_hours': arr(HOURS, 28), 'media_keys': arr(S), 'source_version': V})
 PUBLIC_PLACE = obj({**PLACE['properties'], 'status': enum('PUBLISHED')})
-CATALOG_PLACE = obj({**PLACE['properties'], 'price_unit': PRICE_UNIT}, list(PLACE['properties']))
-CATALOG_PUBLIC_PLACE = obj({**CATALOG_PLACE['properties'], 'status': enum('PUBLISHED')}, list(PLACE['properties']))
+PLACE_PRICING_PUBLIC_PROPS = {'price_unit': PRICE_UNIT, 'price_status': PRICE_STATUS, 'price_source_url': NULLABLE_TEXT, 'price_verified_at': NULLABLE_TS}
+CATALOG_PUBLIC_PLACE = obj({**PLACE['properties'], 'status': enum('PUBLISHED'), **PLACE_PRICING_PUBLIC_PROPS}, list(PLACE['properties']))
+CATALOG_PLACE = obj({**PLACE['properties'], **PLACE_PRICING_PUBLIC_PROPS, 'price_source_note': NULLABLE_TEXT}, list(PLACE['properties']))
 # HTTP read metadata must not silently change the frozen v1 event payload or
 # permit clients to write server-owned rating/publication fields.
 PLACE_EVENT = obj({k:v for k,v in PLACE['properties'].items() if k not in {
     'name_en','address','description','price_min','price_max','rating_avg','review_count'}})
 PLACE_WRITE = patch(obj({k:CATALOG_PLACE['properties'][k] for k in (
     'name','name_en','address','description','latitude','longitude','category_ids',
-    'tag_ids','amenity_ids','geographic_unit_id','destination_ids','price','price_max','price_unit','currency',
+    'tag_ids','amenity_ids','geographic_unit_id','destination_ids','price','price_min','price_max',
+    'price_unit','price_status','price_source_url','price_source_note','price_verified_at','currency',
     'opening_hours','media_keys')}))
-OFFER = obj({'offering_id':U,'place_id':U,'type':enum('SERVICE','TOUR','EVENT','ACTIVITY','EXPERIENCE'),'name':S,'price':{'type':['number','null'],'minimum':0},'currency':enum('VND'),'version':V})
+OFFER_BASE_REQUIRED = ['offering_id','place_id','type','name','price','currency','version']
+OFFER_PUBLIC = obj({
+    'offering_id':U,'place_id':U,'type':enum('SERVICE','TOUR','EVENT','ACTIVITY','EXPERIENCE'),'name':S,
+    'price':NULLABLE_PRICE,'price_min':NULLABLE_PRICE,'price_max':NULLABLE_PRICE,
+    'price_unit':PRICE_UNIT,'price_status':PRICE_STATUS,'price_source_url':NULLABLE_TEXT,'price_verified_at':NULLABLE_TS,
+    'is_primary':B,'currency':enum('VND'),'version':V
+}, OFFER_BASE_REQUIRED)
+OFFER = obj({**OFFER_PUBLIC['properties'],'price_source_note':NULLABLE_TEXT,'status':enum('DRAFT','PUBLISHED','HIDDEN','ARCHIVED')}, OFFER_BASE_REQUIRED)
+OFFER_CREATE = patch(obj({k:OFFER['properties'][k] for k in (
+    'place_id','type','name','price','price_min','price_max','price_unit','price_status',
+    'price_source_url','price_source_note','price_verified_at','is_primary','currency')}))
+OFFER_PATCH = patch(obj({k:OFFER['properties'][k] for k in (
+    'place_id','type','name','price','price_min','price_max','price_unit','price_status',
+    'price_source_url','price_source_note','price_verified_at','is_primary','currency','status')}))
 BUSINESS = obj({'business_id':U,'name':S,'status':enum('PENDING','VERIFIED','SUSPENDED'),'version':V})
 CLAIM = obj({'claim_id':U,'business_id':U,'place_id':U,'owner_user_id':U,'status':enum('PENDING','APPROVED','REJECTED','REVOKED'),'version':V})
 REVIEW = obj({'review_id':U,'user_id':U,'place_id':U,'rating':{'type':'integer','minimum':1,'maximum':5},'content':S,'author_name':{'type':'string','maxLength':120},'media_keys':arr(S),'media':arr(obj({'media_id':U,'url':S})),'status':enum('PENDING','APPROVED','REJECTED','HIDDEN','DELETED'),'version':V}, ['review_id','user_id','place_id','rating','content','media_keys','status','version'])
@@ -197,7 +216,7 @@ op('identity','/internal/v1/users/preferences/batch','post','preferencesBatch',I
 op('identity','/internal/v1/deletion-requests/{request_id}','get','deletionStatus',response=ACK,scope='identity:deletion:read')
 # Catalog public reads and protected administration.
 crud('catalog','/api/v1/admin/places',CATALOG_PLACE,'place_id',create=PLACE_WRITE,update=PLACE_WRITE)
-op('catalog','/api/v1/places','get','searchPlaces',response=page(CATALOG_PUBLIC_PLACE),public=True,queries={'q':S,'categoryId':U,'geographicUnitId':U,'destinationId':U,'minPrice':N,'maxPrice':N,'minRating':{'type':'number','minimum':0,'maximum':5},'lat':POINT['properties']['latitude'],'lon':POINT['properties']['longitude'],'radiusM':{'type':'number','minimum':1},'type':S})
+op('catalog','/api/v1/places','get','searchPlaces',response=page(CATALOG_PUBLIC_PLACE),public=True,queries={'q':S,'categoryId':U,'geographicUnitId':U,'destinationId':U,'minPrice':N,'maxPrice':N,'priceUnit':enum('PER_ITEM','PER_PERSON','PER_TICKET','PER_VISIT','PER_NIGHT'),'priceMatch':enum('LEGACY','OVERLAP'),'includeUnknownPrice':B,'freeOnly':B,'minRating':{'type':'number','minimum':0,'maximum':5},'lat':POINT['properties']['latitude'],'lon':POINT['properties']['longitude'],'radiusM':{'type':'number','minimum':1},'type':S})
 op('catalog','/api/v1/places/{place_id}','get','getPlace',response=CATALOG_PUBLIC_PLACE,public=True)
 op('catalog','/api/v1/admin/places/{place_id}/status','put','placeStatus',obj({'status':enum('DRAFT','PUBLISHED','HIDDEN','ARCHIVED')}),CATALOG_PLACE,scope='catalog:admin',version=True)
 for name, model, key in [('geographic-units',GEO,'id'),('destinations',DEST_HTTP,'destination_id'),('categories',CATEGORY,'id'),('tags',TAXON,'id'),('amenities',TAXON,'id'),('offerings',OFFER,'offering_id')]:
@@ -207,18 +226,15 @@ for name, model, key in [('geographic-units',GEO,'id'),('destinations',DEST_HTTP
         crud('catalog','/api/v1/admin/'+name,model,key,create=GEO_WRITE,update=GEO_WRITE)
     elif name == 'destinations':
         crud('catalog','/api/v1/admin/'+name,model,key,create=DEST_WRITE,update=DEST_WRITE)
+    elif name == 'offerings':
+        crud('catalog','/api/v1/admin/'+name,model,key,create=OFFER_CREATE,update=OFFER_PATCH)
     else:
         crud('catalog','/api/v1/admin/'+name,model,key)
-    op('catalog','/api/v1/'+name,'get','public_'+name.replace('-','_'),response=page(model),public=True)
-# Unknown persisted offering prices are null, never an invented zero. Keep
-# existing write schemas unchanged: supplied prices must remain numeric.
-for method, path in [('post','/api/v1/admin/offerings'),('patch','/api/v1/admin/offerings/{offering_id}')]:
-    specs['catalog']['paths'][path][method]['requestBody']['content']['application/json']['schema']['properties']['price'] = N
-# Preserve the existing additive P03 publication PATCH when regenerating drafts.
+    op('catalog','/api/v1/'+name,'get','public_'+name.replace('-','_'),response=page(OFFER_PUBLIC if name=='offerings' else model),public=True)
+# Plan 02 Phase 3 (X9): offering prices are nullable so clients can clear them explicitly with null.
 offering_patch = specs['catalog']['paths']['/api/v1/admin/offerings/{offering_id}']['patch']
-offering_patch['requestBody']['content']['application/json']['schema']['properties']['status'] = enum('DRAFT','PUBLISHED','HIDDEN','ARCHIVED')
-offering_patch['description'] = 'Additive P03 revision: optional status controls publication. Existing PATCH fields and clients remain compatible; publication validates anchor visibility and event schedules.'
-op('catalog','/api/v1/places/{place_id}/offerings','get','placeOfferings',response=page(OFFER),public=True)
+offering_patch['description'] = 'Additive P03/Plan02 revision: optional status and nullable pricing fields (price/price_min/price_max, price_unit, price_status, source URL/note, verified_at, is_primary).'
+op('catalog','/api/v1/places/{place_id}/offerings','get','placeOfferings',response=page(OFFER_PUBLIC),public=True)
 crud('catalog','/api/v1/businesses',BUSINESS,'business_id')
 MEMBER=obj({'member_id':U,'user_id':U,'role':enum('OWNER','EDITOR'),'version':V})
 crud('catalog','/api/v1/businesses/{business_id}/members',MEMBER,'member_id')
@@ -318,6 +334,29 @@ event('identity.preferences.changed.v1','identity',['intelligence'],obj({'user_i
 event('identity.user.deletion-requested.v1','identity',[s for s in SERVICES if s!='identity'],obj({'deletion_request_id':U,'user_id':U,'policy_version':V}),'deletion')
 event('domain.user-data-deleted.v1',[s for s in SERVICES if s!='identity'],['identity'],obj({'deletion_request_id':U,'service':enum(*[s for s in SERVICES if s!='identity']),'status':enum('COMPLETED','FAILED'),'artifact_handling':S}),'deletion')
 event('catalog.place.upserted.v1','catalog',['community','trip','intelligence'],PLACE_EVENT,'place')
+PRICING_UNIT_NULLABLE = {'type': ['string', 'null'], 'enum': ['PER_ITEM', 'PER_PERSON', 'PER_TICKET', 'PER_VISIT', 'PER_NIGHT', None]}
+PRICING_ITEM = obj({
+    'offering_id': {'type': ['string', 'null'], 'format': 'uuid'},
+    'is_primary': B,
+    'price_min': {'type': ['number', 'null'], 'minimum': 0},
+    'price_max': {'type': ['number', 'null'], 'minimum': 0},
+    'price_unit': PRICING_UNIT_NULLABLE,
+    'price_status': enum('VERIFIED', 'FREE'),
+    'source_url': {'type': ['string', 'null'], 'maxLength': 1024},
+    'verified_at': {'type': ['string', 'null'], 'format': 'date-time'},
+})
+PLACE_PRICING_EVENT = obj({'place_id': U, 'pricing_version': V, 'currency': enum('VND'), 'items': arr(PRICING_ITEM, 100)})
+event('catalog.place.pricing.changed.v1','catalog',['intelligence'],PLACE_PRICING_EVENT,'place')
+messages['catalog.place.pricing.changed.v1']['example']['payload']['items'] = [{
+    'offering_id': None,
+    'is_primary': True,
+    'price_min': 50000,
+    'price_max': 150000,
+    'price_unit': 'PER_ITEM',
+    'price_status': 'VERIFIED',
+    'source_url': 'https://example.invalid/menu',
+    'verified_at': '2026-10-08T00:00:00Z',
+}]
 event('catalog.place.visibility-changed.v1','catalog',['community','trip','intelligence'],obj({'place_id':U,'status':enum('PUBLISHED','HIDDEN','ARCHIVED'),'version':V}),'place')
 event('catalog.destination.changed.v1','catalog',['trip','intelligence'],DEST,'destination')
 event('catalog.category.changed.v1','catalog',['identity','intelligence'],obj({'category_id':U,'name':S,'active':B,'version':V}),'category')

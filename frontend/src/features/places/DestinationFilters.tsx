@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { Resource } from '../../shared/api';
 import { Badge, Button, Icon, Input, Label } from '../../shared/ui';
+import { Checkbox } from '../../shared/ui/Checkbox';
 import {
   Select,
   SelectContent,
@@ -14,10 +15,12 @@ import {
   buildAreasForProvince,
   buildProvinceOptions,
   getGeoUnitId,
+  hasExplorePriceFilter,
   localizedLocationName,
   searchLocationSuggestions,
   type LocationSuggestion,
 } from '../../shared/location/locationSearch';
+import { ALL_PRICE_UNITS, formatPriceUnitSuffix, normalizePriceUnit } from '../../shared/pricing/priceOverlap';
 
 const ALL_SENTINEL = '__ALL__';
 
@@ -85,6 +88,8 @@ export function DestinationFilters({
   const searchWrapRef = useRef<HTMLDivElement>(null);
 
   const update = (key: string, value: string) => onFiltersChange({ ...filters, [key]: value });
+  const freeOnly = filters.freeOnly === 'true';
+  const hasPriceFilter = hasExplorePriceFilter(filters);
   const provinceId = filters.geographicUnitId ?? '';
   const destinationId = filters.destinationId ?? '';
 
@@ -232,6 +237,27 @@ export function DestinationFilters({
       onRemove: () => (onRemoveFilterKey ? onRemoveFilterKey('maxPrice') : update('maxPrice', '')),
     });
   }
+  if (filters.priceUnit) {
+    activeChips.push({
+      key: 'priceUnit',
+      label: formatPriceUnitSuffix(normalizePriceUnit(filters.priceUnit), locale),
+      onRemove: () => (onRemoveFilterKey ? onRemoveFilterKey('priceUnit') : update('priceUnit', '')),
+    });
+  }
+  if (freeOnly) {
+    activeChips.push({
+      key: 'freeOnly',
+      label: text('Miễn phí', 'Free'),
+      onRemove: () => (onRemoveFilterKey ? onRemoveFilterKey('freeOnly') : update('freeOnly', '')),
+    });
+  }
+  if (hasPriceFilter && filters.includeUnknownPrice) {
+    activeChips.push({
+      key: 'includeUnknownPrice',
+      label: text('Gồm nơi chưa có giá', 'Includes unknown price'),
+      onRemove: () => (onRemoveFilterKey ? onRemoveFilterKey('includeUnknownPrice') : update('includeUnknownPrice', '')),
+    });
+  }
   if (filters.minRating) {
     activeChips.push({
       key: 'minRating',
@@ -247,7 +273,7 @@ export function DestinationFilters({
     });
   }
 
-  const advancedCount = ['minPrice', 'maxPrice', 'minRating'].filter(key => filters[key]).length + Number(Boolean(nearbyFilter));
+  const advancedCount = ['minPrice', 'maxPrice', 'priceUnit', 'freeOnly', 'minRating'].filter(key => filters[key]).length + Number(Boolean(nearbyFilter));
   const canReset = Boolean(query || Object.values(filters).some(Boolean) || nearbyFilter || appliedCount);
 
   return (
@@ -491,6 +517,7 @@ export function DestinationFilters({
                   min="0"
                   placeholder={text('Không giới hạn', 'No minimum')}
                   value={filters.minPrice ?? ''}
+                  disabled={freeOnly}
                   onChange={event => update('minPrice', event.target.value)}
                 />
               </div>
@@ -502,6 +529,7 @@ export function DestinationFilters({
                   min={filters.minPrice || '0'}
                   placeholder={text('Không giới hạn', 'No maximum')}
                   value={filters.maxPrice ?? ''}
+                  disabled={freeOnly}
                   onChange={event => update('maxPrice', event.target.value)}
                 />
               </div>
@@ -523,6 +551,54 @@ export function DestinationFilters({
                     ))}
                   </SelectContent>
                 </Select>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
+              <div className="flex w-full flex-col gap-1.5 sm:w-[200px]">
+                <Label htmlFor="finder-price-unit">{text('Đơn vị giá', 'Price unit')}</Label>
+                <Select
+                  value={filters.priceUnit || ALL_SENTINEL}
+                  onValueChange={raw => update('priceUnit', raw === ALL_SENTINEL ? '' : raw)}
+                  disabled={freeOnly}
+                >
+                  <SelectTrigger id="finder-price-unit" aria-label={text('Đơn vị giá', 'Price unit')} className="h-11 w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={ALL_SENTINEL}>{text('Tất cả đơn vị', 'Any unit')}</SelectItem>
+                    {ALL_PRICE_UNITS.map(unit => (
+                      <SelectItem key={unit} value={unit}>
+                        {formatPriceUnitSuffix(unit, locale)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex min-h-11 items-center gap-2">
+                <Checkbox
+                  id="finder-free-only"
+                  checked={freeOnly}
+                  onCheckedChange={checked =>
+                    onFiltersChange(
+                      checked === true
+                        ? { ...filters, freeOnly: 'true', minPrice: '', maxPrice: '', priceUnit: '' }
+                        : { ...filters, freeOnly: '' },
+                    )
+                  }
+                />
+                <Label htmlFor="finder-free-only">{text('Miễn phí', 'Free')}</Label>
+              </div>
+              <div className="flex min-h-11 items-center gap-2">
+                <Checkbox
+                  id="finder-include-unknown-price"
+                  checked={filters.includeUnknownPrice === 'true'}
+                  disabled={!hasPriceFilter}
+                  onCheckedChange={checked => update('includeUnknownPrice', checked === true ? 'true' : '')}
+                />
+                <Label htmlFor="finder-include-unknown-price">
+                  {text('Hiện cả nơi chưa có giá', 'Include places without a price')}
+                </Label>
               </div>
             </div>
 

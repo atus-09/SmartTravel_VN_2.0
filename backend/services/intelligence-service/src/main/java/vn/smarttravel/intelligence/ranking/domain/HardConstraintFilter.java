@@ -65,32 +65,65 @@ public final class HardConstraintFilter {
                     continue;
                 }
             }
-            // 5. Hard per-place budget (unknown price != 0; currency must match)
-            boolean hasBudgetConstraint = request.maxBudget() != null || request.minBudget() != null;
+            // 5. Hard per-place budget (P3-1 OVERLAP on place_pricing_entries; P3-2 legacy fallback before migration)
+            boolean hasBudgetConstraint = request.freeOnly() || request.maxBudget() != null || request.minBudget() != null;
             if (hasBudgetConstraint) {
-                Double effectivePrice = p.effectivePrice();
-                if (effectivePrice == null) {
-                    boolean allowUnknown = request.includeUnknownPrice() || config.unknownPricePolicy() == UnknownPricePolicy.ALLOW;
-                    if (!allowUnknown) {
-                        exclusions.add(new FilterExclusion(p.placeId(), p.name(), "UNKNOWN_PRICE_EXCLUDED", "Price is unknown and excluded by hard budget policy"));
-                        continue;
+                boolean allowUnknown = request.includeUnknownPrice() || config.unknownPricePolicy() == UnknownPricePolicy.ALLOW;
+                if (p.hasPricingProjection()) {
+                    List<PricingEntry> eligible = p.pricingEntries().stream()
+                            .filter(e -> (e.priceStatus() == PriceStatus.VERIFIED || e.priceStatus() == PriceStatus.FREE)
+                                    && e.currency() != null && e.currency().equalsIgnoreCase(request.currency()))
+                            .toList();
+                    if (eligible.isEmpty()) {
+                        if (!allowUnknown) {
+                            exclusions.add(new FilterExclusion(p.placeId(), p.name(), "UNKNOWN_PRICE_EXCLUDED", "No verified or free pricing projection entry"));
+                            continue;
+                        }
+                    } else if (request.freeOnly()) {
+                        boolean anyFree = eligible.stream().anyMatch(e -> e.priceStatus() == PriceStatus.FREE);
+                        if (!anyFree) {
+                            exclusions.add(new FilterExclusion(p.placeId(), p.name(), "NOT_FREE", "No confirmed FREE pricing entry"));
+                            continue;
+                        }
+                    } else {
+                        PriceUnit requestedUnit = request.priceUnit() != null ? request.priceUnit() : mapBasisToUnit(request.budgetBasis());
+                        boolean matched = eligible.stream().anyMatch(e -> entryOverlaps(e, requestedUnit, request.minBudget(), request.maxBudget()));
+                        if (!matched) {
+                            exclusions.add(new FilterExclusion(p.placeId(), p.name(), "PRICE_RANGE_MISMATCH", "No pricing entry overlaps requested budget range and unit"));
+                            continue;
+                        }
                     }
                 } else {
-                    if (p.currency() == null || !p.currency().equalsIgnoreCase(request.currency())) {
-                        exclusions.add(new FilterExclusion(p.placeId(), p.name(), "CURRENCY_MISMATCH", "Place currency " + p.currency() + " != " + request.currency()));
-                        continue;
-                    }
-                    if (request.budgetBasis() != null && p.priceBasis() != null && request.budgetBasis() != p.priceBasis()) {
-                        exclusions.add(new FilterExclusion(p.placeId(), p.name(), "PRICE_BASIS_MISMATCH", "Place price basis " + p.priceBasis() + " != " + request.budgetBasis()));
-                        continue;
-                    }
-                    if (request.minBudget() != null && effectivePrice < request.minBudget()) {
-                        exclusions.add(new FilterExclusion(p.placeId(), p.name(), "BELOW_MIN_BUDGET", "Price " + effectivePrice + " < " + request.minBudget()));
-                        continue;
-                    }
-                    if (request.maxBudget() != null && effectivePrice > request.maxBudget()) {
-                        exclusions.add(new FilterExclusion(p.placeId(), p.name(), "EXCEEDS_MAX_BUDGET", "Price " + effectivePrice + " > " + request.maxBudget()));
-                        continue;
+                    Double effectivePrice = p.effectivePrice();
+                    if (effectivePrice == null) {
+                        if (!allowUnknown) {
+                            exclusions.add(new FilterExclusion(p.placeId(), p.name(), "UNKNOWN_PRICE_EXCLUDED", "Price is unknown and excluded by hard budget policy"));
+                            continue;
+                        }
+                    } else if (request.freeOnly()) {
+                        if (effectivePrice != 0.0) {
+                            exclusions.add(new FilterExclusion(p.placeId(), p.name(), "NOT_FREE", "Legacy price is non-zero"));
+                            continue;
+                        }
+                    } else {
+                        if (p.currency() == null || !p.currency().equalsIgnoreCase(request.currency())) {
+                            exclusions.add(new FilterExclusion(p.placeId(), p.name(), "CURRENCY_MISMATCH", "Place currency " + p.currency() + " != " + request.currency()));
+                            continue;
+                        }
+                        PriceUnit requestedUnit = request.priceUnit() != null ? request.priceUnit() : mapBasisToUnit(request.budgetBasis());
+                        PriceUnit legacyUnit = mapBasisToUnit(p.priceBasis());
+                        if (requestedUnit != null && legacyUnit != null && requestedUnit != legacyUnit) {
+                            exclusions.add(new FilterExclusion(p.placeId(), p.name(), "PRICE_BASIS_MISMATCH", "Place price basis " + legacyUnit + " != " + requestedUnit));
+                            continue;
+                        }
+                        if (request.minBudget() != null && effectivePrice < request.minBudget()) {
+                            exclusions.add(new FilterExclusion(p.placeId(), p.name(), "BELOW_MIN_BUDGET", "Price " + effectivePrice + " < " + request.minBudget()));
+                            continue;
+                        }
+                        if (request.maxBudget() != null && effectivePrice > request.maxBudget()) {
+                            exclusions.add(new FilterExclusion(p.placeId(), p.name(), "EXCEEDS_MAX_BUDGET", "Price " + effectivePrice + " > " + request.maxBudget()));
+                            continue;
+                        }
                     }
                 }
             }
@@ -133,6 +166,36 @@ public final class HardConstraintFilter {
         }
 
         return new FilterResult(passed, exclusions);
+    }
+
+    private static PriceUnit mapBasisToUnit(BudgetBasis basis) {
+        if (basis == null) return null;
+        return switch (basis) {
+            case PER_PERSON -> PriceUnit.PER_PERSON;
+            case PER_VISIT -> PriceUnit.PER_VISIT;
+        };
+    }
+
+    private static boolean entryOverlaps(PricingEntry entry, PriceUnit requestedUnit, Double minBudget, Double maxBudget) {
+        if (requestedUnit != null && entry.priceUnit() != requestedUnit) {
+            return false;
+        }
+        Double eMin = entry.priceMin();
+        Double eMax = entry.priceMax();
+        if (entry.priceStatus() == PriceStatus.FREE) {
+            eMin = 0.0;
+            eMax = 0.0;
+        }
+        if (eMin == null && eMax == null) {
+            return false;
+        }
+        if (maxBudget != null && eMin != null && eMin > maxBudget) {
+            return false;
+        }
+        if (minBudget != null && eMax != null && eMax < minBudget) {
+            return false;
+        }
+        return true;
     }
 
     public static OpeningStatus evaluateOpeningStatus(PlaceSnapshot place, RankingRequest request) {

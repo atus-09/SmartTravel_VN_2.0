@@ -1,5 +1,5 @@
 export type NearbyGroupKey = 'PLAY' | 'FOOD' | 'STAY';
-export type CanonicalPriceUnit = 'PER_PERSON' | 'PER_NIGHT' | 'PER_VISIT' | 'PER_ITEM';
+export type CanonicalPriceUnit = 'PER_ITEM' | 'PER_PERSON' | 'PER_TICKET' | 'PER_VISIT' | 'PER_NIGHT';
 
 export interface CategoryGroupSpec {
   key: NearbyGroupKey;
@@ -176,14 +176,16 @@ export function resolveNearbyGroup(
 
 export function formatPriceUnitLabel(unit: string | null | undefined, locale: 'vi' | 'en'): string {
   switch (unit) {
-    case 'PER_PERSON':
-      return locale === 'vi' ? 'đ/người' : '/person';
-    case 'PER_NIGHT':
-      return locale === 'vi' ? 'đ/đêm' : '/night';
-    case 'PER_VISIT':
-      return locale === 'vi' ? 'đ/lượt' : '/visit';
     case 'PER_ITEM':
       return locale === 'vi' ? 'đ/món' : '/item';
+    case 'PER_PERSON':
+      return locale === 'vi' ? 'đ/người' : '/person';
+    case 'PER_TICKET':
+      return locale === 'vi' ? 'đ/vé' : '/ticket';
+    case 'PER_VISIT':
+      return locale === 'vi' ? 'đ/lượt' : '/visit';
+    case 'PER_NIGHT':
+      return locale === 'vi' ? 'đ/đêm' : '/night';
     default:
       return '';
   }

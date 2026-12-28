@@ -65,4 +65,20 @@ class BrokerDatabaseTests {
         try{var failing=new OutboxDispatcher(outbox,new ConfirmedPublisher(new RabbitTemplate(disconnected)),JSON,tx,metrics);for(int i=0;i<8;i++){db.update("update intelligence.outbox_events set available_at=now() where event_id=?",id);failing.dispatch();}assertThat(db.queryForObject("select attempts from intelligence.outbox_events where event_id=?",Integer.class,id)).isEqualTo(8);assertThat(db.queryForObject("select failed_at from intelligence.outbox_events where event_id=?",java.sql.Timestamp.class,id)).isNotNull();assertThat(new DeadLetterReplay(operator,publisher,outbox,tx).replayFailedOutbox(id)).isTrue();dispatcher.dispatch();assertThat(operator.receive("intelligence.p01.capture",2000)).isNotNull();}finally{disconnected.destroy();}
         assertThatThrownBy(()->runtime.publish("intelligence.inbound","identity.preferences.changed.v1","{}".getBytes(),UUID.randomUUID().toString())).isInstanceOf(RuntimeException.class);assertThatThrownBy(()->publisher.publish("intelligence.inbound","unbound.v1","{}".getBytes(),UUID.randomUUID().toString())).isInstanceOf(RuntimeException.class);
     }
+    @Test void pricingEventDeliveredDeduplicatedAndInvalidVersionDeadLettered() throws Exception {
+        var event=(com.fasterxml.jackson.databind.node.ObjectNode)read(java.nio.file.Files.readString(java.nio.file.Path.of("../../contracts/fixtures/events/catalog.place.pricing.changed.v1.json")));
+        UUID place=UUID.randomUUID();UUID id=UUID.randomUUID();
+        event.put("event_id",id.toString()).put("aggregate_id",place.toString()).put("aggregate_version",1).put("occurred_at",Instant.now().toString());
+        ((com.fasterxml.jackson.databind.node.ObjectNode)event.path("payload")).put("place_id",place.toString()).put("pricing_version",1);
+        contracts.validate(event);
+        publisher.publish("intelligence.inbound","catalog.place.pricing.changed.v1",json(event).getBytes(),id.toString());
+        publisher.publish("intelligence.inbound","catalog.place.pricing.changed.v1",json(event).getBytes(),id.toString());
+        await().atMost(Duration.ofSeconds(15)).untilAsserted(()->assertThat(db.queryForObject("select count(*) from intelligence.place_pricing_entries where place_id=?",Integer.class,place)).isEqualTo(1));
+        assertThat(db.queryForObject("select count(*) from intelligence.inbox_events where event_id=?",Integer.class,id)).isEqualTo(1);
+        var bad=event.deepCopy();bad.put("event_id",UUID.randomUUID().toString()).put("aggregate_version",9);
+        publisher.publish("intelligence.inbound","catalog.place.pricing.changed.v1",json(bad).getBytes(),bad.path("event_id").asText());
+        await().atMost(Duration.ofSeconds(15)).untilAsserted(()->assertThat(queue("intelligence.dlq")).isEqualTo(1));
+        assertThat(new DeadLetterReplay(operator,publisher,outbox,tx).replayOne()).isTrue();
+        await().atMost(Duration.ofSeconds(15)).untilAsserted(()->assertThat(queue("intelligence.dlq")).isEqualTo(1));
+    }
 }

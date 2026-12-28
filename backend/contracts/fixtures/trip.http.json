@@ -406,7 +406,11 @@
               "synthetic"
             ],
             "source_version": 1,
-            "price_unit": "PER_PERSON"
+            "price_unit": "PER_ITEM",
+            "price_status": "UNKNOWN",
+            "price_source_url": "synthetic",
+            "price_verified_at": "2026-10-08T00:00:00Z",
+            "price_source_note": "synthetic"
           },
           "version": 1
         }
@@ -484,7 +488,11 @@
           "synthetic"
         ],
         "source_version": 1,
-        "price_unit": "PER_PERSON"
+        "price_unit": "PER_ITEM",
+        "price_status": "UNKNOWN",
+        "price_source_url": "synthetic",
+        "price_verified_at": "2026-10-08T00:00:00Z",
+        "price_source_note": "synthetic"
       },
       "version": 1
     }
@@ -548,7 +556,11 @@
           "synthetic"
         ],
         "source_version": 1,
-        "price_unit": "PER_PERSON"
+        "price_unit": "PER_ITEM",
+        "price_status": "UNKNOWN",
+        "price_source_url": "synthetic",
+        "price_verified_at": "2026-10-08T00:00:00Z",
+        "price_source_note": "synthetic"
       },
       "version": 1
     }
@@ -621,7 +633,11 @@
           "synthetic"
         ],
         "source_version": 1,
-        "price_unit": "PER_PERSON"
+        "price_unit": "PER_ITEM",
+        "price_status": "UNKNOWN",
+        "price_source_url": "synthetic",
+        "price_verified_at": "2026-10-08T00:00:00Z",
+        "price_source_note": "synthetic"
       },
       "version": 1
     }

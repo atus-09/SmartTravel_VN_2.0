@@ -22,6 +22,7 @@ import { mediaUrl, placeImageCandidates } from './media';
 import { hydratePlaceWithOpenData, loadOpenDataPlaces } from './osmCatalog';
 import { useAppPreferences } from '../../app/providers/AppPreferences';
 import { normalizeImageForUpload } from '../../shared/media/normalizeImageForUpload';
+import { formatPlacePriceDisplay, isNonEventOffering } from '../../shared/pricing/priceOverlap';
 
 export interface PlaceDetailPageProps {
   place: Resource;
@@ -161,16 +162,16 @@ export function PlaceDetailPage({ place, travel, onBack, onAddToTrip, busy = fal
   const reviewCount = Number(hydratedPlace.review_count ?? 0);
   const rawPrice = hydratedPlace.price_min ?? hydratedPlace.price;
   const minPrice = rawPrice == null || rawPrice === '' || !Number.isFinite(Number(rawPrice)) ? null : Number(rawPrice);
-  const maxPrice = hydratedPlace.price_max == null || hydratedPlace.price_max === '' || !Number.isFinite(Number(hydratedPlace.price_max)) ? null : Number(hydratedPlace.price_max);
-  const currency = String(hydratedPlace.currency ?? 'VND');
-  const placePrice =
-    minPrice === null
-      ? text('Chưa cập nhật', 'Not updated')
-      : minPrice === 0 && (maxPrice === null || maxPrice === 0)
-        ? text('Miễn phí', 'Free')
-        : maxPrice !== null && maxPrice > minPrice
-          ? `${formatCurrency(minPrice, currency)} – ${formatCurrency(maxPrice, currency)}`
-          : `${text('Từ', 'From')} ${formatCurrency(minPrice, currency)}`;
+  const placePrice = formatPlacePriceDisplay(hydratedPlace, locale, formatCurrency);
+  const priceSourceUrl =
+    typeof hydratedPlace.price_source_url === 'string' && /^https?:\/\//i.test(hydratedPlace.price_source_url.trim())
+      ? hydratedPlace.price_source_url.trim()
+      : '';
+  const priceVerifiedDate = (() => {
+    if (typeof hydratedPlace.price_verified_at !== 'string' || !hydratedPlace.price_verified_at.trim()) return '';
+    const d = new Date(hydratedPlace.price_verified_at);
+    return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(locale === 'vi' ? 'vi-VN' : 'en-US');
+  })();
   const lat = Number(hydratedPlace.latitude);
   const lon = Number(hydratedPlace.longitude);
   const hasCoordinates =
@@ -651,6 +652,23 @@ export function PlaceDetailPage({ place, travel, onBack, onAddToTrip, busy = fal
                 <strong className="text-[16px] font-bold tabular-nums text-[var(--color-heading)]">
                   {placePrice}
                 </strong>
+                {(priceSourceUrl || priceVerifiedDate) && (
+                  <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[12px] text-[var(--color-text-secondary)]">
+                    {priceSourceUrl && (
+                      <a
+                        href={priceSourceUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[var(--color-link)] underline"
+                      >
+                        {text('Nguồn giá', 'Price source')}
+                      </a>
+                    )}
+                    {priceVerifiedDate && (
+                      <span>{text(`Kiểm ${priceVerifiedDate}`, `Verified ${priceVerifiedDate}`)}</span>
+                    )}
+                  </span>
+                )}
                 {minPrice === null && isAuthenticated && (
                   <Button
                     variant="link"
@@ -722,30 +740,56 @@ export function PlaceDetailPage({ place, travel, onBack, onAddToTrip, busy = fal
               <ErrorState message={offeringsState.error} onRetry={() => void loadOfferings()} />
             </div>
           )}
-          {offeringsState.status === 'ready' && (
+          {offeringsState.status === 'ready' && offeringsState.items.some(isNonEventOffering) && (
             <div className="flex flex-col gap-3 border-t border-[var(--color-border)] pt-5">
               <h2 className="m-0 text-[18px] leading-[26px] font-bold text-[var(--color-heading)]">
                 {text('Dịch vụ & Trải nghiệm tại điểm đến', 'Services & Experiences')}
               </h2>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {offeringsState.items.map(off => (
-                  <div
-                    key={String(off.id ?? off.offering_id)}
-                    className="flex flex-col gap-1.5 rounded-[14px] border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-4"
-                  >
-                    <h3 className="m-0 text-[15px] font-semibold text-[var(--color-heading)]">
-                      {String(off.name ?? off.title ?? text('Dịch vụ trải nghiệm', 'Experience'))}
-                    </h3>
-                    {off.description ? (
-                      <p className="m-0 text-[14px] text-[var(--color-text-secondary)]">{String(off.description)}</p>
-                    ) : null}
-                    <strong className="mt-auto text-[14px] font-bold tabular-nums text-[var(--color-link)]">
-                      {off.price == null
-                        ? text('Chưa cập nhật', 'Not updated')
-                        : `${Number(off.price).toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-US')} VND`}
-                    </strong>
-                  </div>
-                ))}
+                {offeringsState.items.filter(isNonEventOffering).map(off => {
+                  const offSourceUrl =
+                    typeof off.price_source_url === 'string' && /^https?:\/\//i.test(off.price_source_url.trim())
+                      ? off.price_source_url.trim()
+                      : '';
+                  const offVerifiedDate = (() => {
+                    if (typeof off.price_verified_at !== 'string' || !off.price_verified_at.trim()) return '';
+                    const d = new Date(off.price_verified_at);
+                    return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(locale === 'vi' ? 'vi-VN' : 'en-US');
+                  })();
+                  return (
+                    <div
+                      key={String(off.id ?? off.offering_id)}
+                      className="flex flex-col gap-1.5 rounded-[14px] border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-4"
+                    >
+                      <h3 className="m-0 text-[15px] font-semibold text-[var(--color-heading)]">
+                        {String(off.name ?? off.title ?? text('Dịch vụ trải nghiệm', 'Experience'))}
+                      </h3>
+                      {off.description ? (
+                        <p className="m-0 text-[14px] text-[var(--color-text-secondary)]">{String(off.description)}</p>
+                      ) : null}
+                      <strong className="mt-auto text-[14px] font-bold tabular-nums text-[var(--color-link)]">
+                        {formatPlacePriceDisplay(off, locale, formatCurrency)}
+                      </strong>
+                      {(offSourceUrl || offVerifiedDate) && (
+                        <span className="flex flex-wrap items-center gap-x-2 text-[12px] text-[var(--color-text-secondary)]">
+                          {offSourceUrl && (
+                            <a
+                              href={offSourceUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[var(--color-link)] underline"
+                            >
+                              {text('Nguồn giá', 'Price source')}
+                            </a>
+                          )}
+                          {offVerifiedDate && (
+                            <span>{text(`Kiểm ${offVerifiedDate}`, `Verified ${offVerifiedDate}`)}</span>
+                          )}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}

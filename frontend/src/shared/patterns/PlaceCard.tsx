@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Resource } from '../api';
 import { placeImageCandidates } from '../../features/places/media';
+import { formatPlacePriceDisplay } from '../pricing/priceOverlap';
 import { useAppPreferences } from '../../app/providers/AppPreferences';
 import { cn } from '../lib/cn';
 import { Button, Icon } from '../ui';
@@ -83,22 +84,7 @@ export function PlaceCard({
   const rawReviewCount = Number(place.review_count ?? place.rating_count ?? 0);
   const reviewCount = Number.isFinite(rawReviewCount) && rawReviewCount > 0 ? rawReviewCount : 0;
 
-  const rawMinPrice = place.price_min ?? place.price;
-  const minPrice =
-    rawMinPrice === null || rawMinPrice === undefined || rawMinPrice === '' ? null : Number(rawMinPrice);
-  const rawMaxPrice = place.price_max;
-  const maxPrice =
-    rawMaxPrice === null || rawMaxPrice === undefined || rawMaxPrice === '' ? null : Number(rawMaxPrice);
-  const currency = typeof place.currency === 'string' ? place.currency : 'VND';
-
-  const priceLabel =
-    minPrice === null || !Number.isFinite(minPrice)
-      ? text('Chưa cập nhật', 'Not updated')
-      : minPrice === 0 && (maxPrice === null || maxPrice === 0)
-        ? text('Miễn phí', 'Free')
-        : maxPrice !== null && Number.isFinite(maxPrice) && maxPrice > minPrice
-          ? `${formatCurrency(minPrice, currency)} – ${formatCurrency(maxPrice, currency)}`
-          : `${text('Từ', 'From')} ${formatCurrency(minPrice, currency)}`;
+  const priceLabel = formatPlacePriceDisplay(place, locale, formatCurrency);
 
   const imageUrl = imageCandidates[imageIndex] ?? '';
   const isCompact = variant === 'compact';

@@ -50,7 +50,11 @@
             "synthetic"
           ],
           "source_version": 1,
-          "price_unit": "PER_PERSON"
+          "price_unit": "PER_ITEM",
+          "price_status": "UNKNOWN",
+          "price_source_url": "synthetic",
+          "price_verified_at": "2026-10-08T00:00:00Z",
+          "price_source_note": "synthetic"
         }
       ],
       "next_cursor": null,
@@ -87,8 +91,13 @@
         "00000000-0000-4000-8000-000000000001"
       ],
       "price": 0,
+      "price_min": 0,
       "price_max": 0,
-      "price_unit": "PER_PERSON",
+      "price_unit": "PER_ITEM",
+      "price_status": "UNKNOWN",
+      "price_source_url": "synthetic",
+      "price_source_note": "synthetic",
+      "price_verified_at": "2026-10-08T00:00:00Z",
       "currency": "VND",
       "opening_hours": [
         {
@@ -143,7 +152,11 @@
         "synthetic"
       ],
       "source_version": 1,
-      "price_unit": "PER_PERSON"
+      "price_unit": "PER_ITEM",
+      "price_status": "UNKNOWN",
+      "price_source_url": "synthetic",
+      "price_verified_at": "2026-10-08T00:00:00Z",
+      "price_source_note": "synthetic"
     }
   },
   "catalog_api_v1_admin_places_get": {
@@ -195,7 +208,11 @@
         "synthetic"
       ],
       "source_version": 1,
-      "price_unit": "PER_PERSON"
+      "price_unit": "PER_ITEM",
+      "price_status": "UNKNOWN",
+      "price_source_url": "synthetic",
+      "price_verified_at": "2026-10-08T00:00:00Z",
+      "price_source_note": "synthetic"
     }
   },
   "catalog_api_v1_admin_places_update": {
@@ -227,8 +244,13 @@
         "00000000-0000-4000-8000-000000000001"
       ],
       "price": 0,
+      "price_min": 0,
       "price_max": 0,
-      "price_unit": "PER_PERSON",
+      "price_unit": "PER_ITEM",
+      "price_status": "UNKNOWN",
+      "price_source_url": "synthetic",
+      "price_source_note": "synthetic",
+      "price_verified_at": "2026-10-08T00:00:00Z",
       "currency": "VND",
       "opening_hours": [
         {
@@ -283,7 +305,11 @@
         "synthetic"
       ],
       "source_version": 1,
-      "price_unit": "PER_PERSON"
+      "price_unit": "PER_ITEM",
+      "price_status": "UNKNOWN",
+      "price_source_url": "synthetic",
+      "price_verified_at": "2026-10-08T00:00:00Z",
+      "price_source_note": "synthetic"
     }
   },
   "catalog_api_v1_admin_places_delete": {
@@ -346,7 +372,10 @@
             "synthetic"
           ],
           "source_version": 1,
-          "price_unit": "PER_PERSON"
+          "price_unit": "PER_ITEM",
+          "price_status": "UNKNOWN",
+          "price_source_url": "synthetic",
+          "price_verified_at": "2026-10-08T00:00:00Z"
         }
       ],
       "next_cursor": null,
@@ -403,7 +432,10 @@
         "synthetic"
       ],
       "source_version": 1,
-      "price_unit": "PER_PERSON"
+      "price_unit": "PER_ITEM",
+      "price_status": "UNKNOWN",
+      "price_source_url": "synthetic",
+      "price_verified_at": "2026-10-08T00:00:00Z"
     }
   },
   "placeStatus": {
@@ -458,7 +490,11 @@
         "synthetic"
       ],
       "source_version": 1,
-      "price_unit": "PER_PERSON"
+      "price_unit": "PER_ITEM",
+      "price_status": "UNKNOWN",
+      "price_source_url": "synthetic",
+      "price_verified_at": "2026-10-08T00:00:00Z",
+      "price_source_note": "synthetic"
     }
   },
   "catalog_api_v1_admin_geographic_units_list": {
@@ -1111,8 +1147,17 @@
           "type": "SERVICE",
           "name": "synthetic",
           "price": 0,
+          "price_min": 0,
+          "price_max": 0,
+          "price_unit": "PER_ITEM",
+          "price_status": "UNKNOWN",
+          "price_source_url": "synthetic",
+          "price_verified_at": "2026-10-08T00:00:00Z",
+          "is_primary": false,
           "currency": "VND",
-          "version": 1
+          "version": 1,
+          "price_source_note": "synthetic",
+          "status": "DRAFT"
         }
       ],
       "next_cursor": null,
@@ -1133,6 +1178,14 @@
       "type": "SERVICE",
       "name": "synthetic",
       "price": 0,
+      "price_min": 0,
+      "price_max": 0,
+      "price_unit": "PER_ITEM",
+      "price_status": "UNKNOWN",
+      "price_source_url": "synthetic",
+      "price_source_note": "synthetic",
+      "price_verified_at": "2026-10-08T00:00:00Z",
+      "is_primary": false,
       "currency": "VND"
     },
     "response": {
@@ -1141,8 +1194,17 @@
       "type": "SERVICE",
       "name": "synthetic",
       "price": 0,
+      "price_min": 0,
+      "price_max": 0,
+      "price_unit": "PER_ITEM",
+      "price_status": "UNKNOWN",
+      "price_source_url": "synthetic",
+      "price_verified_at": "2026-10-08T00:00:00Z",
+      "is_primary": false,
       "currency": "VND",
-      "version": 1
+      "version": 1,
+      "price_source_note": "synthetic",
+      "status": "DRAFT"
     }
   },
   "catalog_api_v1_admin_offerings_get": {
@@ -1159,8 +1221,17 @@
       "type": "SERVICE",
       "name": "synthetic",
       "price": 0,
+      "price_min": 0,
+      "price_max": 0,
+      "price_unit": "PER_ITEM",
+      "price_status": "UNKNOWN",
+      "price_source_url": "synthetic",
+      "price_verified_at": "2026-10-08T00:00:00Z",
+      "is_primary": false,
       "currency": "VND",
-      "version": 1
+      "version": 1,
+      "price_source_note": "synthetic",
+      "status": "DRAFT"
     }
   },
   "catalog_api_v1_admin_offerings_update": {
@@ -1176,7 +1247,16 @@
       "type": "SERVICE",
       "name": "synthetic",
       "price": 0,
-      "currency": "VND"
+      "price_min": 0,
+      "price_max": 0,
+      "price_unit": "PER_ITEM",
+      "price_status": "UNKNOWN",
+      "price_source_url": "synthetic",
+      "price_source_note": "synthetic",
+      "price_verified_at": "2026-10-08T00:00:00Z",
+      "is_primary": false,
+      "currency": "VND",
+      "status": "DRAFT"
     },
     "response": {
       "offering_id": "00000000-0000-4000-8000-000000000001",
@@ -1184,8 +1264,17 @@
       "type": "SERVICE",
       "name": "synthetic",
       "price": 0,
+      "price_min": 0,
+      "price_max": 0,
+      "price_unit": "PER_ITEM",
+      "price_status": "UNKNOWN",
+      "price_source_url": "synthetic",
+      "price_verified_at": "2026-10-08T00:00:00Z",
+      "is_primary": false,
       "currency": "VND",
-      "version": 1
+      "version": 1,
+      "price_source_note": "synthetic",
+      "status": "DRAFT"
     }
   },
   "catalog_api_v1_admin_offerings_delete": {
@@ -1213,6 +1302,13 @@
           "type": "SERVICE",
           "name": "synthetic",
           "price": 0,
+          "price_min": 0,
+          "price_max": 0,
+          "price_unit": "PER_ITEM",
+          "price_status": "UNKNOWN",
+          "price_source_url": "synthetic",
+          "price_verified_at": "2026-10-08T00:00:00Z",
+          "is_primary": false,
           "currency": "VND",
           "version": 1
         }
@@ -1238,6 +1334,13 @@
           "type": "SERVICE",
           "name": "synthetic",
           "price": 0,
+          "price_min": 0,
+          "price_max": 0,
+          "price_unit": "PER_ITEM",
+          "price_status": "UNKNOWN",
+          "price_source_url": "synthetic",
+          "price_verified_at": "2026-10-08T00:00:00Z",
+          "is_primary": false,
           "currency": "VND",
           "version": 1
         }
@@ -1636,7 +1739,10 @@
             "synthetic"
           ],
           "source_version": 1,
-          "price_unit": "PER_PERSON"
+          "price_unit": "PER_ITEM",
+          "price_status": "UNKNOWN",
+          "price_source_url": "synthetic",
+          "price_verified_at": "2026-10-08T00:00:00Z"
         }
       ],
       "missing_ids": []
@@ -1717,7 +1823,11 @@
             "synthetic"
           ],
           "source_version": 1,
-          "price_unit": "PER_PERSON"
+          "price_unit": "PER_ITEM",
+          "price_status": "UNKNOWN",
+          "price_source_url": "synthetic",
+          "price_verified_at": "2026-10-08T00:00:00Z",
+          "price_source_note": "synthetic"
         }
       ],
       "next_cursor": null,
@@ -1781,7 +1891,11 @@
             "synthetic"
           ],
           "source_version": 1,
-          "price_unit": "PER_PERSON"
+          "price_unit": "PER_ITEM",
+          "price_status": "UNKNOWN",
+          "price_source_url": "synthetic",
+          "price_verified_at": "2026-10-08T00:00:00Z",
+          "price_source_note": "synthetic"
         }
       ],
       "missing_ids": [
