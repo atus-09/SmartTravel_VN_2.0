@@ -343,19 +343,29 @@ export function mergeCatalogWithOpenData(params: {
   };
 
   const nextGeos = [...geographicUnits];
-  const geoIdByNorm = new Map<string, string>();
+  const countryIdByNorm = new Map<string, string>();
+  const provinceIdByNorm = new Map<string, string>();
   for (const g of nextGeos) {
     const id = String(g.geographic_unit_id ?? g.id ?? '');
-    if (id && g.name) geoIdByNorm.set(normalize(String(g.name)), id);
-    if (id && g.name_vi) geoIdByNorm.set(normalize(String(g.name_vi)), id);
+    if (!id) continue;
+    const level = String(g.level ?? '');
+    const target = level === 'COUNTRY' ? countryIdByNorm : level === 'PROVINCE' ? provinceIdByNorm : null;
+    if (!target) continue;
+    if (g.name) target.set(normalize(String(g.name)), id);
+    if (g.name_vi) target.set(normalize(String(g.name_vi)), id);
+    if (Array.isArray(g.aliases)) {
+      for (const a of g.aliases) {
+        if (typeof a === 'string' && a.trim()) target.set(normalize(a), id);
+      }
+    }
   }
 
   const ensureGeoId = (province: string, country: string): string => {
     const countryNorm = normalize(country);
-    let countryId = geoIdByNorm.get(countryNorm);
+    let countryId = countryIdByNorm.get(countryNorm);
     if (!countryId) {
       countryId = `osm-country-${countryNorm.replace(/[^a-z0-9]+/g, '-')}`;
-      geoIdByNorm.set(countryNorm, countryId);
+      countryIdByNorm.set(countryNorm, countryId);
       nextGeos.push({
         geographic_unit_id: countryId,
         id: countryId,
@@ -367,10 +377,10 @@ export function mergeCatalogWithOpenData(params: {
       });
     }
     const provNorm = normalize(province);
-    const existingProv = geoIdByNorm.get(provNorm);
+    const existingProv = provinceIdByNorm.get(provNorm);
     if (existingProv) return existingProv;
     const provId = `osm-prov-${provNorm.replace(/[^a-z0-9]+/g, '-')}`;
-    geoIdByNorm.set(provNorm, provId);
+    provinceIdByNorm.set(provNorm, provId);
     nextGeos.push({
       geographic_unit_id: provId,
       id: provId,

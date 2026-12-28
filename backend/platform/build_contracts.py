@@ -38,8 +38,14 @@ STATUS = obj({'user_id': U, 'status': enum('ACTIVE', 'DISABLED', 'DELETED'), 've
 TOKEN = obj({'access_token': S, 'refresh_token': S, 'token_type': enum('Bearer'), 'expires_in': {'type':'integer','minimum':1}})
 TAXON = obj({'id': U, 'name': S, 'active': B, 'version': V})
 CATEGORY = obj({'id': U, 'code': {'type': 'string', 'minLength': 1, 'maxLength': 64}, 'name': S, 'active': B, 'version': V}, ['id', 'name', 'active', 'version'])
-GEO = obj({'id': U, 'name': S, 'parent_id': {'type':['string','null'],'format':'uuid'}, 'level': enum('COUNTRY','PROVINCE','DISTRICT','WARD'), 'aliases': arr(S), 'version': V})
-DEST = obj({'destination_id': U, 'name': S, 'status': enum('ACTIVE','INACTIVE'), 'geographic_unit_ids': arr(U), 'version': V})
+GEO = obj({'id': U, 'name': S, 'code': {'type': 'string', 'minLength': 1, 'maxLength': 64}, 'parent_id': {'type':['string','null'],'format':'uuid'}, 'level': enum('COUNTRY','PROVINCE','DISTRICT','WARD'), 'aliases': arr(S), 'status': enum('ACTIVE','RETIRED'), 'valid_from': D, 'valid_to': {'type':['string','null'],'format':'date'}, 'version': V}, ['id','name','parent_id','level','aliases','version'])
+GEO_WRITE = obj({'name': S, 'code': {'type': 'string', 'minLength': 1, 'maxLength': 64}, 'parent_id': {'type':['string','null'],'format':'uuid'}, 'level': enum('COUNTRY','PROVINCE','DISTRICT','WARD'), 'aliases': arr(S), 'status': enum('ACTIVE','RETIRED'), 'valid_from': D, 'valid_to': {'type':['string','null'],'format':'date'}}, [])
+GEO_WRITE['minProperties'] = 1
+DEST_EVENT = obj({'destination_id': U, 'name': S, 'status': enum('ACTIVE','INACTIVE'), 'geographic_unit_ids': arr(U), 'version': V})
+DEST_HTTP = obj({**DEST_EVENT['properties'], 'aliases': arr(S)}, DEST_EVENT['required'])
+DEST_WRITE = obj({'name': S, 'geographic_unit_ids': arr(U), 'aliases': arr(S), 'status': enum('DRAFT','PUBLISHED','HIDDEN','ARCHIVED')}, [])
+DEST_WRITE['minProperties'] = 1
+DEST = DEST_EVENT
 HOURS = obj({'weekday': {'type':'integer','minimum':0,'maximum':6}, 'open': {'type':'string','pattern':'^([01][0-9]|2[0-3]):[0-5][0-9]$'}, 'close': {'type':'string','pattern':'^([01][0-9]|2[0-3]):[0-5][0-9]$'}, 'overnight': B})
 PRICE_UNIT = {'type': ['string', 'null'], 'enum': ['PER_PERSON', 'PER_NIGHT', 'PER_VISIT', 'PER_ITEM', None]}
 PLACE = obj({'place_id': U, 'name': S, 'name_en': {'type':['string','null'],'maxLength':240}, 'address': S,
@@ -101,7 +107,7 @@ def sample(schema, name=''):
     if 'enum' in schema: return schema['enum'][0]
     kind = schema.get('type')
     if isinstance(kind,list):
-        if name in ['parent_id','target_id','budget_min','budget_max','recommendation_request_id','next_cursor','planned_start']: return None
+        if name in ['parent_id','target_id','budget_min','budget_max','recommendation_request_id','next_cursor','planned_start','valid_to']: return None
         kind = next(t for t in kind if t != 'null')
     if kind == 'object': return {k:sample(v,k) for k,v in schema.get('properties',{}).items()}
     if kind == 'array':
@@ -194,9 +200,13 @@ crud('catalog','/api/v1/admin/places',CATALOG_PLACE,'place_id',create=PLACE_WRIT
 op('catalog','/api/v1/places','get','searchPlaces',response=page(CATALOG_PUBLIC_PLACE),public=True,queries={'q':S,'categoryId':U,'geographicUnitId':U,'destinationId':U,'minPrice':N,'maxPrice':N,'minRating':{'type':'number','minimum':0,'maximum':5},'lat':POINT['properties']['latitude'],'lon':POINT['properties']['longitude'],'radiusM':{'type':'number','minimum':1},'type':S})
 op('catalog','/api/v1/places/{place_id}','get','getPlace',response=CATALOG_PUBLIC_PLACE,public=True)
 op('catalog','/api/v1/admin/places/{place_id}/status','put','placeStatus',obj({'status':enum('DRAFT','PUBLISHED','HIDDEN','ARCHIVED')}),CATALOG_PLACE,scope='catalog:admin',version=True)
-for name, model, key in [('geographic-units',GEO,'id'),('destinations',DEST,'destination_id'),('categories',CATEGORY,'id'),('tags',TAXON,'id'),('amenities',TAXON,'id'),('offerings',OFFER,'offering_id')]:
+for name, model, key in [('geographic-units',GEO,'id'),('destinations',DEST_HTTP,'destination_id'),('categories',CATEGORY,'id'),('tags',TAXON,'id'),('amenities',TAXON,'id'),('offerings',OFFER,'offering_id')]:
     if name == 'categories':
         crud('catalog','/api/v1/admin/'+name,model,key,create=patch(CATEGORY,['id']),update=patch(CATEGORY,['id','code']))
+    elif name == 'geographic-units':
+        crud('catalog','/api/v1/admin/'+name,model,key,create=GEO_WRITE,update=GEO_WRITE)
+    elif name == 'destinations':
+        crud('catalog','/api/v1/admin/'+name,model,key,create=DEST_WRITE,update=DEST_WRITE)
     else:
         crud('catalog','/api/v1/admin/'+name,model,key)
     op('catalog','/api/v1/'+name,'get','public_'+name.replace('-','_'),response=page(model),public=True)

@@ -311,4 +311,61 @@ class RankingEngineUnitAndPropertyTests {
         // Unknown price excluded with explicit reason
         assertThat(out1.exclusions()).anyMatch(e -> e.placeId().equals(idUnknownPrice) && e.reasonCode().equals("UNKNOWN_PRICE_EXCLUDED"));
     }
+
+    @Test
+    void hardConstraintFilterAppliesDestinationAndGeographicUnitIndependently() {
+        UUID hanoi = UUID.fromString("11000000-0000-4000-8000-000000000001");
+        UUID westLakeWard = UUID.fromString("12100000-0000-4000-8000-000000000001");
+        UUID otherHanoiWard = UUID.fromString("12100000-0000-4000-8000-000000000002");
+        UUID westLakeDest = UUID.fromString("14000000-0000-4000-8000-000000000001");
+        UUID idInBoth = UUID.fromString("15000000-0000-4000-8000-000000000001");
+        UUID idHanoiOnly = UUID.fromString("15000000-0000-4000-8000-000000000002");
+
+        PlaceSnapshot inBoth = new PlaceSnapshot(
+                idInBoth, 1L, 1L, "PUBLISHED", "Quán Hồ Tây", "West Lake Cafe", "Hà Nội", "d",
+                Set.of(CAT_CAFE), westLakeWard, Set.of(westLakeDest), Set.of(), Set.of(),
+                50_000.0, 50_000.0, "VND", BudgetBasis.PER_PERSON, 21.05, 105.82,
+                10, 45.0, 5, true, SpaceType.BOTH, List.of(), NOW, NOW, null
+        );
+        PlaceSnapshot hanoiOnly = new PlaceSnapshot(
+                idHanoiOnly, 1L, 1L, "PUBLISHED", "Quán Khác", "Other Cafe", "Hà Nội", "d",
+                Set.of(CAT_CAFE), otherHanoiWard, Set.of(), Set.of(), Set.of(),
+                50_000.0, 50_000.0, "VND", BudgetBasis.PER_PERSON, 21.02, 105.85,
+                10, 45.0, 5, true, SpaceType.BOTH, List.of(), NOW, NOW, null
+        );
+        RankingRequest req = new RankingRequest(
+                10, "VND", BudgetBasis.PER_PERSON, westLakeDest, hanoi, Set.of(hanoi, westLakeWard, otherHanoiWard),
+                Set.of(), Set.of(), Map.of(), null, null, null, null,
+                null, null, null, null, null, null, null, "Asia/Ho_Chi_Minh",
+                false, false, null, NOW
+        );
+        var result = new HardConstraintFilter().filter(List.of(inBoth, hanoiOnly), req, RankingConfig.baseline(), Set.of());
+        assertThat(result.passed()).extracting(c -> c.place().placeId()).containsExactly(idInBoth);
+    }
+
+    @Test
+    void rankingRequestAcceptsUpTo256GeoUnitsAndRejects257() throws Exception {
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        var fixture = json.readTree(java.nio.file.Files.readString(java.nio.file.Path.of("../../contracts/fixtures/plan02-golden.json")));
+        var serving = new vn.smarttravel.intelligence.ranking.service.RankingServingService(null, null, null, null, null);
+        var cfg = RankingConfig.baseline();
+
+        for (String size : List.of("101", "169", "256")) {
+            var body = json.createObjectNode();
+            body.put("topN", 10);
+            body.put("currency", "VND");
+            body.put("geographic_unit_id", fixture.path("geo").path("boundary_id_sets").path(size).get(0).asText());
+            body.set("expanded_geo_unit_ids", fixture.path("geo").path("boundary_id_sets").path(size));
+            var parsed = serving.parseAndValidateRequest(body, cfg);
+            assertThat(parsed.expandedGeoUnitIds()).hasSize(Integer.parseInt(size));
+        }
+
+        var tooMany = json.createObjectNode();
+        tooMany.put("topN", 10);
+        tooMany.put("currency", "VND");
+        tooMany.set("expanded_geo_unit_ids", fixture.path("geo").path("boundary_id_sets").path("257"));
+        assertThatThrownBy(() -> serving.parseAndValidateRequest(tooMany, cfg))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .hasMessageContaining("TOO_MANY_GEO_UNITS");
+    }
 }

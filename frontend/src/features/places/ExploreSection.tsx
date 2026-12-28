@@ -7,8 +7,15 @@ import { Button, EmptyState, ErrorState, Icon, Skeleton } from '../../shared/ui'
 import type { TravelClient, Resource, Page } from '../../shared/api';
 import { useToast } from '../../app/providers/ToastProvider';
 import { useAuth } from '../../app/providers/AuthProvider';
-import { DestinationFilters } from './DestinationFilters';
+import { DestinationFilters, type NearbyBrowserFilter } from './DestinationFilters';
 import { useAppPreferences } from '../../app/providers/AppPreferences';
+import {
+  buildExploreSearchParams,
+  haversineDistanceKm,
+  readExploreFiltersFromSearch,
+  sanitizeExploreFiltersForRequest,
+  type LocationSuggestion,
+} from '../../shared/location/locationSearch';
 import {
   filterPlacesLocally,
   hydratePlaceWithOpenData,
@@ -158,23 +165,32 @@ export function ExploreSection({
   const { isAuthenticated } = useAuth();
   const { locale, text } = useAppPreferences();
   const [places, setPlaces] = useState<Resource[]>([]);
+  const [catalogPlaces, setCatalogPlaces] = useState<Resource[]>([]);
   const [activeSpot, setActiveSpot] = useState(0);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [previewGeneratedAt, setPreviewGeneratedAt] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [query, setQuery] = useState('');
-  const [appliedQuery, setAppliedQuery] = useState('');
+  const initialUrlState = useRef(
+    typeof window !== 'undefined' ? readExploreFiltersFromSearch(window.location.search) : { query: '', categoryId: '', filters: {} },
+  );
+  const [query, setQuery] = useState(initialUrlState.current.query);
+  const [appliedQuery, setAppliedQuery] = useState(initialUrlState.current.query);
   const [selectedPlace, setSelectedPlace] = useState<Resource | null>(null);
   const [categories, setCategories] = useState<Resource[]>([]);
-  const [category, setCategory] = useState('');
+  const [category, setCategory] = useState(initialUrlState.current.categoryId);
   const [favoriteIds, setFavoriteIds] = useState<Set<string>>(new Set());
   const [favoritesLoaded, setFavoritesLoaded] = useState(false);
-  const [filters, setFilters] = useState<Record<string, string>>({});
-  const appliedFilters = useRef<Record<string, string>>({});
+  const [filters, setFilters] = useState<Record<string, string>>(initialUrlState.current.filters);
+  const appliedFilters = useRef<Record<string, string>>(sanitizeExploreFiltersForRequest(initialUrlState.current.filters));
   const [destinationsList, setDestinationsList] = useState<Resource[]>([]);
   const [geographicUnits, setGeographicUnits] = useState<Resource[]>([]);
+  const [taxonomyLoaded, setTaxonomyLoaded] = useState(false);
+  const [nearbyFilter, setNearbyFilter] = useState<NearbyBrowserFilter | null>(null);
+  const [nearbyRadiusKm, setNearbyRadiusKm] = useState(5);
+  const [nearbyBusy, setNearbyBusy] = useState(false);
+  const [nearbyError, setNearbyError] = useState('');
   const [visibleCount, setVisibleCount] = useState(EXPLORE_PAGE_STEP);
   const pendingFocusIndexRef = useRef<number | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -212,14 +228,15 @@ export function ExploreSection({
       });
     }
     try {
+      const cleanApplied = sanitizeExploreFiltersForRequest(appliedFilters.current);
       const hasAppliedFilters = Boolean(
-        searchQuery || categoryId || nextCursor || Object.values(appliedFilters.current).some(v => v !== ''),
+        searchQuery || categoryId || nextCursor || Object.keys(cleanApplied).length > 0,
       );
       const params = new URLSearchParams({ limit: '12' });
       if (searchQuery) params.set('q', searchQuery);
       if (categoryId) params.set('categoryId', categoryId);
       if (nextCursor) params.set('cursor', nextCursor);
-      Object.entries(appliedFilters.current).forEach(([key, value]) => {
+      Object.entries(cleanApplied).forEach(([key, value]) => {
         if (value !== '') params.set(key, value);
       });
 
@@ -264,6 +281,7 @@ export function ExploreSection({
           taxonomy('destinations', setDestinationsList),
           taxonomy('geographic-units', setGeographicUnits),
         ]);
+        if (id === requestId.current) setTaxonomyLoaded(true);
         if (id !== requestId.current) return;
         if (openData.length) openDataRef.current = openData;
         const isSyntheticTest = firstPage.items.some(isSyntheticFixtureSuite);
@@ -354,6 +372,16 @@ export function ExploreSection({
 
       const data = await travel.read<Page>('catalog', `/places?${params}`);
       if (id !== requestId.current) return;
+      // Ensure taxonomy is loaded when landing directly on a filtered URL (P2-08).
+      if (!taxonomyLoaded) {
+        void Promise.all([
+          cachedTaxonomy(travel, 'categories').then(rows => { if (id === requestId.current) setCategories(rows); }).catch(() => {}),
+          cachedTaxonomy(travel, 'destinations').then(rows => { if (id === requestId.current) setDestinationsList(rows); }).catch(() => {}),
+          cachedTaxonomy(travel, 'geographic-units').then(rows => { if (id === requestId.current) setGeographicUnits(rows); }).catch(() => {}),
+        ]).finally(() => {
+          if (id === requestId.current) setTaxonomyLoaded(true);
+        });
+      }
       if (!nextCursor && masterCatalog.current && !data.items.some(isSyntheticFixtureSuite)) {
         const filtered = filterPlacesLocally(
           masterCatalog.current.places,
@@ -391,12 +419,37 @@ export function ExploreSection({
     }
   }
 
+  function syncUrlWithApplied(nextQuery: string, nextCategory: string, nextFilters: Record<string, string>) {
+    if (typeof window === 'undefined') return;
+    const qs = buildExploreSearchParams({ query: nextQuery, categoryId: nextCategory, filters: nextFilters }).toString();
+    const nextUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`;
+    window.history.replaceState(window.history.state, '', nextUrl);
+  }
+
   useEffect(() => {
-    void loadPlaces('', '');
+    void loadPlaces(initialUrlState.current.query, initialUrlState.current.categoryId);
     return () => {
       requestId.current++;
     };
   }, [travel]);
+
+  // Area counts need the whole catalog: `places` only holds the current (possibly filtered) result.
+  const draftProvinceId = filters.geographicUnitId ?? '';
+  useEffect(() => {
+    if (!draftProvinceId || catalogPlaces.length > 0 || masterCatalog.current) return;
+    let active = true;
+    void cachedFirstPlacesPage(travel)
+      .then(firstPage => fetchAllRemainingPlaces(travel, firstPage))
+      .then(rows => {
+        if (active) setCatalogPlaces(rows);
+      })
+      .catch(() => {
+        // Areas stay selectable without counts when the catalog cannot be read.
+      });
+    return () => {
+      active = false;
+    };
+  }, [travel, draftProvinceId, catalogPlaces.length]);
 
   useEffect(() => {
     let active = true;
@@ -422,11 +475,14 @@ export function ExploreSection({
 
   function search(e: FormEvent) {
     e.preventDefault();
-    setAppliedQuery(query.trim());
+    const trimmed = query.trim();
+    const clean = sanitizeExploreFiltersForRequest(filters);
+    setAppliedQuery(trimmed);
     pendingFocusIndexRef.current = null;
     setVisibleCount(EXPLORE_PAGE_STEP);
-    appliedFilters.current = { ...filters };
-    void loadPlaces(query.trim(), category, undefined, true);
+    appliedFilters.current = clean;
+    syncUrlWithApplied(trimmed, category, clean);
+    void loadPlaces(trimmed, category, undefined, true);
     results.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }
 
@@ -436,9 +492,11 @@ export function ExploreSection({
     setAppliedQuery(cleanTerm);
     setCategory('');
     setFilters({});
+    setNearbyFilter(null);
     appliedFilters.current = {};
     pendingFocusIndexRef.current = null;
     setVisibleCount(EXPLORE_PAGE_STEP);
+    syncUrlWithApplied(cleanTerm, '', {});
     void loadPlaces(cleanTerm, '', undefined, true);
     results.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }
@@ -447,6 +505,7 @@ export function ExploreSection({
     setCategory(id);
     pendingFocusIndexRef.current = null;
     setVisibleCount(EXPLORE_PAGE_STEP);
+    syncUrlWithApplied(appliedQuery, id, appliedFilters.current);
     void loadPlaces(appliedQuery, id, undefined, true);
   }
 
@@ -455,10 +514,99 @@ export function ExploreSection({
     setAppliedQuery('');
     setCategory('');
     setFilters({});
+    setNearbyFilter(null);
+    setNearbyError('');
     appliedFilters.current = {};
     pendingFocusIndexRef.current = null;
     setVisibleCount(EXPLORE_PAGE_STEP);
+    syncUrlWithApplied('', '', {});
     void loadPlaces('', '', undefined, true);
+  }
+
+  function removeFilterKey(key: string) {
+    const next = { ...filters, [key]: '' };
+    if (key === 'geographicUnitId') next.destinationId = '';
+    const clean = sanitizeExploreFiltersForRequest(next);
+    setFilters(next);
+    appliedFilters.current = clean;
+    pendingFocusIndexRef.current = null;
+    setVisibleCount(EXPLORE_PAGE_STEP);
+    syncUrlWithApplied(appliedQuery, category, clean);
+    void loadPlaces(appliedQuery, category, undefined, true);
+  }
+
+  function clearQueryFilter() {
+    setQuery('');
+    setAppliedQuery('');
+    pendingFocusIndexRef.current = null;
+    setVisibleCount(EXPLORE_PAGE_STEP);
+    syncUrlWithApplied('', category, appliedFilters.current);
+    void loadPlaces('', category, undefined, true);
+  }
+
+  function handleActivateNearby() {
+    setNearbyError('');
+    if (!navigator.geolocation) {
+      setNearbyError(text('Trình duyệt không hỗ trợ định vị.', 'Geolocation is not supported in this browser.'));
+      return;
+    }
+    setNearbyBusy(true);
+    navigator.geolocation.getCurrentPosition(
+      pos => {
+        setNearbyBusy(false);
+        setNearbyFilter({
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          radiusKm: nearbyRadiusKm,
+        });
+        setVisibleCount(EXPLORE_PAGE_STEP);
+      },
+      () => {
+        setNearbyBusy(false);
+        setNearbyError(text('Không thể truy cập vị trí của bạn.', 'Could not access your location.'));
+      },
+      { enableHighAccuracy: false, timeout: 8000 },
+    );
+  }
+
+  function handleNearbyRadiusChange(km: number) {
+    setNearbyRadiusKm(km);
+    if (nearbyFilter) {
+      setNearbyFilter({ ...nearbyFilter, radiusKm: km });
+      setVisibleCount(EXPLORE_PAGE_STEP);
+    }
+  }
+
+  function handleSelectSuggestion(suggestion: LocationSuggestion) {
+    if (suggestion.kind === 'place') {
+      void selectPlace(suggestion.record as Resource);
+      return;
+    }
+    if (suggestion.kind === 'province') {
+      const next = { ...filters, geographicUnitId: suggestion.id, destinationId: '' };
+      const clean = sanitizeExploreFiltersForRequest(next);
+      setFilters(next);
+      setQuery('');
+      setAppliedQuery('');
+      appliedFilters.current = clean;
+      syncUrlWithApplied('', category, clean);
+      setVisibleCount(EXPLORE_PAGE_STEP);
+      void loadPlaces('', category, undefined, true);
+      return;
+    }
+    const next = {
+      ...filters,
+      geographicUnitId: suggestion.provinceId || filters.geographicUnitId || '',
+      destinationId: suggestion.id,
+    };
+    const clean = sanitizeExploreFiltersForRequest(next);
+    setFilters(next);
+    setQuery('');
+    setAppliedQuery('');
+    appliedFilters.current = clean;
+    syncUrlWithApplied('', category, clean);
+    setVisibleCount(EXPLORE_PAGE_STEP);
+    void loadPlaces('', category, undefined, true);
   }
 
   async function selectPlace(place: Resource) {
@@ -555,7 +703,16 @@ export function ExploreSection({
     );
   }
 
-  const destinations = places.filter(p => !isFixture(p));
+  const areaPlaces = (masterCatalog.current?.places ?? catalogPlaces).filter(p => !isFixture(p));
+  const baseDestinations = places.filter(p => !isFixture(p));
+  const destinations = nearbyFilter
+    ? baseDestinations.filter(p => {
+        const plat = Number(p.latitude);
+        const plon = Number(p.longitude);
+        if (!Number.isFinite(plat) || !Number.isFinite(plon)) return false;
+        return haversineDistanceKm(nearbyFilter.latitude, nearbyFilter.longitude, plat, plon) <= nearbyFilter.radiusKm;
+      })
+    : baseDestinations;
   const fixtures = places.filter(isFixture);
   const visible = destinations.slice(0, visibleCount);
   const cleanCategories = categories.filter(c => c.name && (c.category_id ?? c.id) && !isTestCategory(c));
@@ -645,12 +802,29 @@ export function ExploreSection({
                 onQueryChange={setQuery}
                 filters={filters}
                 onFiltersChange={setFilters}
+                onRemoveFilterKey={removeFilterKey}
+                onClearQuery={clearQueryFilter}
                 destinations={cleanDestinations}
                 geographicUnits={cleanGeographicUnits}
+                places={baseDestinations}
+                areaPlaces={areaPlaces}
+                taxonomyLoaded={taxonomyLoaded}
+                nearbyFilter={nearbyFilter}
+                nearbyBusy={nearbyBusy}
+                nearbyError={nearbyError}
+                nearbyRadiusKm={nearbyRadiusKm}
+                onNearbyRadiusChange={handleNearbyRadiusChange}
+                onActivateNearby={handleActivateNearby}
+                onClearNearby={() => {
+                  setNearbyFilter(null);
+                  setNearbyError('');
+                }}
+                onSelectSuggestion={handleSelectSuggestion}
                 appliedCount={
                   Object.values(appliedFilters.current).filter(Boolean).length +
                   Number(Boolean(appliedQuery)) +
-                  Number(Boolean(category))
+                  Number(Boolean(category)) +
+                  Number(Boolean(nearbyFilter))
                 }
                 onSubmit={search}
                 onReset={resetFilters}

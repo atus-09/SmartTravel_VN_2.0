@@ -1,4 +1,4 @@
-import { useEffect, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { Resource } from '../../shared/api';
 import { Badge, Button, Icon, Input, Label } from '../../shared/ui';
 import {
@@ -9,16 +9,45 @@ import {
   SelectValue,
 } from '../../shared/ui/Select';
 import { useAppPreferences } from '../../app/providers/AppPreferences';
+import {
+  NEARBY_RADIUS_OPTIONS_KM,
+  buildAreasForProvince,
+  buildProvinceOptions,
+  getGeoUnitId,
+  localizedLocationName,
+  searchLocationSuggestions,
+  type LocationSuggestion,
+} from '../../shared/location/locationSearch';
 
 const ALL_SENTINEL = '__ALL__';
+
+export interface NearbyBrowserFilter {
+  latitude: number;
+  longitude: number;
+  radiusKm: number;
+}
 
 interface Props {
   query: string;
   onQueryChange: (value: string) => void;
   filters: Record<string, string>;
   onFiltersChange: (filters: Record<string, string>) => void;
+  onRemoveFilterKey?: (key: string) => void;
+  onClearQuery?: () => void;
   destinations: Resource[];
   geographicUnits: Resource[];
+  places: Resource[];
+  /** Unfiltered catalog used for area counts; empty while unknown, which lists areas without counts. */
+  areaPlaces: Resource[];
+  taxonomyLoaded: boolean;
+  nearbyFilter: NearbyBrowserFilter | null;
+  nearbyBusy?: boolean;
+  nearbyError?: string;
+  nearbyRadiusKm: number;
+  onNearbyRadiusChange: (km: number) => void;
+  onActivateNearby: () => void;
+  onClearNearby: () => void;
+  onSelectSuggestion?: (suggestion: LocationSuggestion) => void;
   appliedCount: number;
   onSubmit: (event: FormEvent) => void;
   onReset: () => void;
@@ -30,70 +59,207 @@ export function DestinationFilters({
   onQueryChange,
   filters,
   onFiltersChange,
+  onRemoveFilterKey,
+  onClearQuery,
   destinations,
   geographicUnits,
+  places,
+  areaPlaces,
+  taxonomyLoaded,
+  nearbyFilter,
+  nearbyBusy = false,
+  nearbyError = '',
+  nearbyRadiusKm,
+  onNearbyRadiusChange,
+  onActivateNearby,
+  onClearNearby,
+  onSelectSuggestion,
   appliedCount,
   onSubmit,
   onReset,
   busy,
 }: Props) {
   const { locale, text } = useAppPreferences();
+  const [suggestOpen, setSuggestOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const searchWrapRef = useRef<HTMLDivElement>(null);
+
   const update = (key: string, value: string) => onFiltersChange({ ...filters, [key]: value });
-  const unitsById = new Map(geographicUnits.map(unit => [String(unit.geographic_unit_id ?? unit.id), unit]));
-  const displayName = (row: Resource) => String(locale === 'en' ? row.name_en ?? row.name : row.name_vi ?? row.name);
-  const byName = (a: Resource, b: Resource) => displayName(a).localeCompare(displayName(b), locale);
-  const provinces = geographicUnits.filter(unit => unit.level === 'PROVINCE').sort(byName);
   const provinceId = filters.geographicUnitId ?? '';
+  const destinationId = filters.destinationId ?? '';
 
-  const belongsToProvince = (id: string) => {
-    if (id === provinceId) return false;
-    const seen = new Set<string>();
-    let unit = unitsById.get(id);
-    while (unit?.parent_id && !seen.has(id)) {
-      seen.add(id);
-      id = String(unit.parent_id);
-      if (id === provinceId) return true;
-      unit = unitsById.get(id);
+  const provinces = useMemo(
+    () => buildProvinceOptions(geographicUnits, locale),
+    [geographicUnits, locale],
+  );
+
+  const areas = useMemo(
+    () => buildAreasForProvince(provinceId, destinations, geographicUnits, areaPlaces, locale, destinationId),
+    [provinceId, destinations, geographicUnits, areaPlaces, locale, destinationId],
+  );
+
+  const suggestions = useMemo(
+    () =>
+      searchLocationSuggestions(query, {
+        geographicUnits,
+        destinations,
+        places,
+        locale,
+        provinceId: provinceId || undefined,
+        destinationId: destinationId || undefined,
+        limit: 8,
+      }),
+    [query, geographicUnits, destinations, places, locale, provinceId, destinationId],
+  );
+
+  // Only prune invalid URL IDs AFTER taxonomy has finished loading (P2-08).
+  const validProvince = provinces.some(unit => getGeoUnitId(unit) === provinceId);
+  const validArea = areas.some(area => area.id === destinationId);
+  useEffect(() => {
+    if (!taxonomyLoaded) return;
+    if (provinceId && !validProvince) {
+      onFiltersChange({ ...filters, geographicUnitId: '', destinationId: '' });
+    } else if (destinationId && !validArea) {
+      onFiltersChange({ ...filters, destinationId: '' });
     }
-    return false;
-  };
-
-  const areas = provinceId
-    ? destinations
-        .filter(destination => {
-          const scopes = destination.geographic_unit_ids;
-          return (
-            !['INACTIVE', 'ARCHIVED'].includes(String(destination.status)) &&
-            Array.isArray(scopes) &&
-            scopes.length > 0 &&
-            scopes.every(id => belongsToProvince(String(id)))
-          );
-        })
-        .sort(byName)
-    : [];
-
-  const validProvince = provinces.some(unit => String(unit.geographic_unit_id ?? unit.id) === provinceId);
-  const validArea = areas.some(area => String(area.destination_id ?? area.id) === filters.destinationId);
+  }, [taxonomyLoaded, filters, onFiltersChange, provinceId, destinationId, validProvince, validArea]);
 
   useEffect(() => {
-    if (provinceId && !validProvince) onFiltersChange({ ...filters, geographicUnitId: '', destinationId: '' });
-    else if (filters.destinationId && !validArea) onFiltersChange({ ...filters, destinationId: '' });
-  }, [filters, onFiltersChange, provinceId, validProvince, validArea]);
+    const onPointerDown = (event: PointerEvent) => {
+      if (!searchWrapRef.current?.contains(event.target as Node)) {
+        setSuggestOpen(false);
+        setActiveIndex(-1);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, []);
 
   const chooseProvince = (rawValue: string) => {
     const value = rawValue === ALL_SENTINEL ? '' : rawValue;
-    if (value !== provinceId) onFiltersChange({ ...filters, geographicUnitId: value, destinationId: '' });
+    if (value !== provinceId) {
+      onFiltersChange({ ...filters, geographicUnitId: value, destinationId: '' });
+    }
   };
 
-  const advancedCount = ['minPrice', 'maxPrice', 'minRating', 'lat', 'lon', 'radiusM'].filter(key => filters[key]).length;
-  const canReset = Boolean(query || Object.values(filters).some(Boolean) || appliedCount);
+  const handleSuggestionPick = (suggestion: LocationSuggestion) => {
+    setSuggestOpen(false);
+    setActiveIndex(-1);
+    if (onSelectSuggestion) {
+      onSelectSuggestion(suggestion);
+      return;
+    }
+    if (suggestion.kind === 'province') {
+      onFiltersChange({ ...filters, geographicUnitId: suggestion.id, destinationId: '' });
+      onQueryChange('');
+    } else if (suggestion.kind === 'destination') {
+      onFiltersChange({
+        ...filters,
+        geographicUnitId: suggestion.provinceId || provinceId,
+        destinationId: suggestion.id,
+      });
+      onQueryChange('');
+    } else {
+      onQueryChange(suggestion.label);
+    }
+  };
+
+  const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (!suggestOpen || suggestions.length === 0) {
+      if (event.key === 'Escape') setSuggestOpen(false);
+      return;
+    }
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      setActiveIndex(prev => (prev + 1) % suggestions.length);
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      setActiveIndex(prev => (prev <= 0 ? suggestions.length - 1 : prev - 1));
+    } else if (event.key === 'Enter' && activeIndex >= 0 && suggestions[activeIndex]) {
+      event.preventDefault();
+      handleSuggestionPick(suggestions[activeIndex]);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      setSuggestOpen(false);
+      setActiveIndex(-1);
+    }
+  };
+
+  const activeChips: { key: string; label: string; onRemove: () => void }[] = [];
+  if (provinceId) {
+    const found = provinces.find(p => getGeoUnitId(p) === provinceId);
+    activeChips.push({
+      key: 'geographicUnitId',
+      label: found ? localizedLocationName(found, locale) : provinceId,
+      onRemove: () => {
+        if (onRemoveFilterKey) onRemoveFilterKey('geographicUnitId');
+        else onFiltersChange({ ...filters, geographicUnitId: '', destinationId: '' });
+      },
+    });
+  }
+  if (destinationId) {
+    const found = areas.find(a => a.id === destinationId);
+    activeChips.push({
+      key: 'destinationId',
+      label: found?.name ?? destinationId,
+      onRemove: () => {
+        if (onRemoveFilterKey) onRemoveFilterKey('destinationId');
+        else update('destinationId', '');
+      },
+    });
+  }
+  if (query.trim()) {
+    activeChips.push({
+      key: 'q',
+      label: `“${query.trim()}”`,
+      onRemove: () => {
+        if (onClearQuery) onClearQuery();
+        else onQueryChange('');
+      },
+    });
+  }
+  if (filters.minPrice) {
+    activeChips.push({
+      key: 'minPrice',
+      label: text(`Từ ${Number(filters.minPrice).toLocaleString('vi-VN')}₫`, `From ${Number(filters.minPrice).toLocaleString('en-US')}₫`),
+      onRemove: () => (onRemoveFilterKey ? onRemoveFilterKey('minPrice') : update('minPrice', '')),
+    });
+  }
+  if (filters.maxPrice) {
+    activeChips.push({
+      key: 'maxPrice',
+      label: text(`Đến ${Number(filters.maxPrice).toLocaleString('vi-VN')}₫`, `Up to ${Number(filters.maxPrice).toLocaleString('en-US')}₫`),
+      onRemove: () => (onRemoveFilterKey ? onRemoveFilterKey('maxPrice') : update('maxPrice', '')),
+    });
+  }
+  if (filters.minRating) {
+    activeChips.push({
+      key: 'minRating',
+      label: text(`${filters.minRating}+ sao`, `${filters.minRating}+ stars`),
+      onRemove: () => (onRemoveFilterKey ? onRemoveFilterKey('minRating') : update('minRating', '')),
+    });
+  }
+  if (nearbyFilter) {
+    activeChips.push({
+      key: 'nearby',
+      label: text(`Gần tôi (${nearbyFilter.radiusKm} km)`, `Near me (${nearbyFilter.radiusKm} km)`),
+      onRemove: onClearNearby,
+    });
+  }
+
+  const advancedCount = ['minPrice', 'maxPrice', 'minRating'].filter(key => filters[key]).length + Number(Boolean(nearbyFilter));
+  const canReset = Boolean(query || Object.values(filters).some(Boolean) || nearbyFilter || appliedCount);
 
   return (
     <form
       className="destination-finder flex flex-col gap-3"
       role="search"
       aria-label={text('Tìm điểm đến', 'Find destinations')}
-      onSubmit={onSubmit}
+      onSubmit={event => {
+        setSuggestOpen(false);
+        setActiveIndex(-1);
+        onSubmit(event);
+      }}
       onInvalidCapture={event => {
         const details = (event.target as HTMLElement).closest('details');
         if (details) details.open = true;
@@ -112,10 +278,10 @@ export function DestinationFilters({
             <SelectContent>
               <SelectItem value={ALL_SENTINEL}>{text('Tất cả tỉnh thành', 'All provinces')}</SelectItem>
               {provinces.map(row => {
-                const id = String(row.geographic_unit_id ?? row.id);
+                const id = getGeoUnitId(row);
                 return (
                   <SelectItem key={id} value={id}>
-                    {String(locale === 'en' ? row.name_en ?? row.name : row.name_vi ?? row.name)}
+                    {localizedLocationName(row, locale)}
                   </SelectItem>
                 );
               })}
@@ -129,7 +295,7 @@ export function DestinationFilters({
             <span>{text('Khu vực du lịch', 'Travel area')}</span>
           </Label>
           <Select
-            value={filters.destinationId || ALL_SENTINEL}
+            value={destinationId || ALL_SENTINEL}
             onValueChange={raw => update('destinationId', raw === ALL_SENTINEL ? '' : raw)}
             disabled={!provinceId || !areas.length}
           >
@@ -152,31 +318,79 @@ export function DestinationFilters({
                     ? text('Chưa có khu vực', 'No areas available')
                     : text('Tất cả khu vực', 'All travel areas')}
               </SelectItem>
-              {areas.map(row => {
-                const id = String(row.destination_id ?? row.id);
-                return (
-                  <SelectItem key={id} value={id}>
-                    {String(locale === 'en' ? row.name_en ?? row.name : row.name_vi ?? row.name)}
-                  </SelectItem>
-                );
-              })}
+              {areas.map(area => (
+                <SelectItem key={area.id} value={area.id}>
+                  {area.count > 0 ? `${area.name} (${area.count})` : area.name}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </div>
 
-        <div className="flex min-w-0 flex-col gap-1.5">
+        <div ref={searchWrapRef} className="relative flex min-w-0 flex-col gap-1.5">
           <Label htmlFor="destination-search" className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--color-heading)]">
             <Icon name="search" size={14} className="text-[var(--color-link)]" />
-            <span>{text('Tên địa điểm', 'Place name')}</span>
+            <span>{text('Địa điểm cụ thể', 'Specific place')}</span>
           </Label>
           <Input
             id="destination-search"
             type="search"
-            placeholder={text('Thử tìm Hội An, Ninh Bình...', 'Try Hoi An, Ninh Binh...')}
+            autoComplete="off"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={suggestOpen && suggestions.length > 0}
+            aria-controls="destination-suggestions-list"
+            placeholder={text('Tìm tỉnh, khu vực, địa điểm...', 'Search province, area, place...')}
             value={query}
-            onChange={event => onQueryChange(event.target.value)}
+            onFocus={() => {
+              if (query.trim()) setSuggestOpen(true);
+            }}
+            onChange={event => {
+              onQueryChange(event.target.value);
+              setSuggestOpen(Boolean(event.target.value.trim()));
+              setActiveIndex(-1);
+            }}
+            onKeyDown={handleSearchKeyDown}
             className="h-11 w-full"
           />
+          {suggestOpen && suggestions.length > 0 && (
+            <div
+              id="destination-suggestions-list"
+              role="listbox"
+              aria-label={text('Gợi ý địa điểm', 'Location suggestions')}
+              className="absolute inset-x-0 top-full z-[var(--z-popover)] mt-1 max-h-72 overflow-y-auto rounded-[12px] border border-[var(--color-border)] bg-[var(--color-surface)] p-1.5 shadow-[var(--shadow-card)]"
+            >
+              {suggestions.map((item, idx) => (
+                <div
+                  key={item.key}
+                  role="option"
+                  aria-selected={idx === activeIndex}
+                  tabIndex={-1}
+                  onMouseDown={e => e.preventDefault()}
+                  onClick={() => handleSuggestionPick(item)}
+                  className={`flex cursor-pointer items-center justify-between gap-2 rounded-[8px] px-3 py-2 text-left text-[14px] transition-colors ${
+                    idx === activeIndex
+                      ? 'bg-[var(--selection-bg)] text-[var(--color-heading)]'
+                      : 'text-[var(--color-text)] hover:bg-[var(--color-surface-subtle)]'
+                  }`}
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate font-medium text-[var(--color-heading)]">{item.label}</span>
+                    {item.subtitle && (
+                      <span className="block truncate text-[12px] text-[var(--color-text-secondary)]">{item.subtitle}</span>
+                    )}
+                  </span>
+                  <Badge variant="neutral" className="shrink-0">
+                    {item.kind === 'province'
+                      ? text('Tỉnh/thành', 'Province')
+                      : item.kind === 'destination'
+                        ? text('Khu vực', 'Area')
+                        : text('Địa điểm', 'Place')}
+                  </Badge>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         <Button
@@ -190,6 +404,69 @@ export function DestinationFilters({
           {text('Tìm điểm đến', 'Search places')}
         </Button>
       </div>
+
+      {/* Browser-only "Gần tôi" bar (GPS stays strictly in memory, never in URL/request) */}
+      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+        <Button
+          type="button"
+          variant={nearbyFilter ? 'secondary' : 'outline'}
+          size="sm"
+          icon="crosshair"
+          disabled={nearbyBusy}
+          aria-pressed={Boolean(nearbyFilter)}
+          onClick={nearbyFilter ? onClearNearby : onActivateNearby}
+        >
+          {nearbyBusy ? text('Đang định vị...', 'Locating...') : text('Gần tôi', 'Near me')}
+        </Button>
+        <div className="flex flex-wrap items-center gap-1" role="group" aria-label={text('Bán kính gần tôi', 'Nearby radius')}>
+          {NEARBY_RADIUS_OPTIONS_KM.map(km => (
+            <Button
+              key={km}
+              type="button"
+              variant={nearbyRadiusKm === km ? 'secondary' : 'subtle'}
+              size="sm"
+              aria-pressed={nearbyRadiusKm === km}
+              onClick={() => onNearbyRadiusChange(km)}
+              className="tabular-nums"
+            >
+              {km} km
+            </Button>
+          ))}
+        </div>
+        {nearbyFilter && (
+          <span className="text-[12px] text-[var(--color-text-secondary)]">
+            {text('Vị trí GPS chỉ xử lý tại trình duyệt, không gửi lên máy chủ.', 'GPS stays in your browser and is never sent to the server.')}
+          </span>
+        )}
+        {nearbyError && (
+          <span role="status" className="text-[12px] font-medium text-[var(--status-warning-fg)]">
+            {nearbyError}
+          </span>
+        )}
+      </div>
+
+      {activeChips.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5" aria-label={text('Điều kiện đang lọc', 'Active filters')}>
+          {activeChips.map(chip => (
+            <span
+              key={chip.key}
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--color-border)] bg-[var(--selection-bg)] py-0.5 pl-2.5 pr-1 text-[12px] font-medium text-[var(--color-heading)]"
+            >
+              <span>{chip.label}</span>
+              <Button
+                type="button"
+                variant="subtle"
+                size="sm"
+                aria-label={text(`Bỏ điều kiện ${chip.label}`, `Remove filter ${chip.label}`)}
+                onClick={chip.onRemove}
+                className="h-6 w-6 rounded-full p-0"
+              >
+                ×
+              </Button>
+            </span>
+          ))}
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
         <details className="finder-advanced group w-full sm:w-auto">
@@ -246,49 +523,6 @@ export function DestinationFilters({
                     ))}
                   </SelectContent>
                 </Select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 border-t border-[var(--color-border)] pt-3 sm:grid-cols-3">
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="finder-lat">{text('Vĩ độ', 'Latitude')}</Label>
-                <Input
-                  id="finder-lat"
-                  type="number"
-                  min="-90"
-                  max="90"
-                  step="any"
-                  placeholder="10.7769"
-                  value={filters.lat ?? ''}
-                  required={Boolean(filters.lon || filters.radiusM)}
-                  onChange={event => update('lat', event.target.value)}
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="finder-lon">{text('Kinh độ', 'Longitude')}</Label>
-                <Input
-                  id="finder-lon"
-                  type="number"
-                  min="-180"
-                  max="180"
-                  step="any"
-                  placeholder="106.7009"
-                  value={filters.lon ?? ''}
-                  required={Boolean(filters.lat || filters.radiusM)}
-                  onChange={event => update('lon', event.target.value)}
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="finder-radius">{text('Bán kính (m)', 'Radius (m)')}</Label>
-                <Input
-                  id="finder-radius"
-                  type="number"
-                  min="1"
-                  placeholder="5000"
-                  value={filters.radiusM ?? ''}
-                  required={Boolean(filters.lat || filters.lon)}
-                  onChange={event => update('radiusM', event.target.value)}
-                />
               </div>
             </div>
 

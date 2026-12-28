@@ -1446,6 +1446,82 @@ def cmd_archive_legacy_demo(args: argparse.Namespace) -> int:
     return 0
 
 
+LEGACY_PROVINCE_CODE_MAP: dict[str, str] = {
+    'HN': '01',
+    'DNG': '48',
+    'HCM': '79',
+}
+
+OFFICIAL_PROVINCE_CODES: dict[str, str] = {
+    'ha noi': '01',
+    'hanoi': '01',
+    'hn': '01',
+    'hue': '46',
+    'thua thien hue': '46',
+    'da nang': '48',
+    'danang': '48',
+    'dng': '48',
+    'quang nam': '48',
+    'ninh binh': '37',
+    'lam dong': '68',
+    'thanh pho ho chi minh': '79',
+    'tp ho chi minh': '79',
+    'tp hcm': '79',
+    'ho chi minh': '79',
+    'ho chi minh city': '79',
+    'hcm': '79',
+    'sai gon': '79',
+    'can tho': '92',
+    'an giang': '89',
+}
+
+
+def resolve_province_id(
+    geos: list[dict[str, Any]],
+    country_id: str | None,
+    province_name: str,
+    province_code: str | None = None,
+    province_aliases: list[str] | None = None,
+) -> str | None:
+    """Resolve an existing PROVINCE by code first, then normalized name/alias. Never creates one."""
+    candidates = [
+        g for g in geos
+        if g.get('level') == 'PROVINCE'
+        and (not country_id or not g.get('parent_id') or str(g.get('parent_id')) == str(country_id))
+    ]
+    norm_prov = normalize_text(province_name)
+    raw_code = (province_code or '').strip().upper() or OFFICIAL_PROVINCE_CODES.get(norm_prov, '')
+    target_code = LEGACY_PROVINCE_CODE_MAP.get(raw_code, raw_code)
+
+    if target_code:
+        for g in candidates:
+            gcode = str(g.get('code') or '').strip().upper()
+            mapped = LEGACY_PROVINCE_CODE_MAP.get(gcode, gcode)
+            if mapped and mapped == target_code:
+                gid = g.get('geographic_unit_id') or g.get('id')
+                return str(gid) if gid else None
+
+    lookup_names = {norm_prov}
+    for alias in province_aliases or []:
+        if alias:
+            lookup_names.add(normalize_text(str(alias)))
+    lookup_names.discard('')
+
+    for g in candidates:
+        g_names = {
+            normalize_text(str(g.get(k) or ''))
+            for k in ('name', 'name_vi', 'name_en')
+        }
+        for alias in g.get('aliases') or []:
+            if alias:
+                g_names.add(normalize_text(str(alias)))
+        g_names.discard('')
+        if lookup_names & g_names:
+            gid = g.get('geographic_unit_id') or g.get('id')
+            return str(gid) if gid else None
+    return None
+
+
 def cmd_import(args: argparse.Namespace, session: requests.Session | None = None) -> int:
     input_path = Path(args.input)
     if not input_path.is_file():
@@ -1502,7 +1578,6 @@ def cmd_import(args: argparse.Namespace, session: requests.Session | None = None
 
     geos = read_all(session, args.gateway, 'catalog', '/admin/geographic-units', token)
     country_by_name = {normalize_text(str(g.get('name', ''))): (g.get('geographic_unit_id') or g.get('id')) for g in geos if g.get('level') == 'COUNTRY'}
-    geo_by_name = {normalize_text(str(g.get('name', ''))): (g.get('geographic_unit_id') or g.get('id')) for g in geos}
 
     existing_places = read_all(session, args.gateway, 'catalog', '/admin/places', token)
     if args.replace_legacy_demo:
@@ -1534,16 +1609,24 @@ def cmd_import(args: argparse.Namespace, session: requests.Session | None = None
                 country_by_name[normalize_text(country_name)] = country_id
 
         prov_name = rec.get('province') or country_name
-        geo_id = geo_by_name.get(normalize_text(prov_name))
-        if not geo_id and prov_name != country_name and country_id:
-            st, created_geo = authed_call(
-                'catalog', '/admin/geographic-units', 'POST',
-                {'name': prov_name, 'level': 'PROVINCE', 'parent_id': country_id, 'aliases': []},
+        if prov_name == country_name:
+            geo_id = country_id
+        else:
+            geo_id = resolve_province_id(
+                geos,
+                country_id,
+                prov_name,
+                province_code=rec.get('province_code'),
+                province_aliases=rec.get('province_aliases'),
             )
-            if st in (200, 201):
-                geo_id = created_geo.get('geographic_unit_id') or created_geo.get('id')
-                geo_by_name[normalize_text(prov_name)] = geo_id
-        geo_id = geo_id or country_id
+            if not geo_id:
+                failed_count += 1
+                print(
+                    f'ERROR unresolved province (refusing to auto-create): '
+                    f'place={rec.get("name")} province={prov_name!r} code={rec.get("province_code")!r}',
+                    flush=True,
+                )
+                continue
 
         dup = next(
             (
