@@ -113,7 +113,7 @@ class RankingDatabaseIntegrationTests {
                 "recommendation_results", "recommendation_requests",
                 "tuning_trials", "tuning_jobs", "evaluation_runs",
                 "eval_judgments", "eval_datasets", "cohort_stat_snapshots",
-                "inbox_events", "outbox_events", "place_features",
+                "inbox_events", "outbox_events", "place_pricing_entries", "place_pricing_versions", "place_features",
                 "user_feature_profiles", "interactions", "projection_versions"
         )) {
             db.update("delete from intelligence." + table);
@@ -454,5 +454,55 @@ class RankingDatabaseIntegrationTests {
                 .containsEntry("status", "FAILED").containsEntry("error_code", "WORKER_INTERRUPTED").containsEntry("error_message", "WORKER_INTERRUPTED");
         assertThat(db.queryForObject("SELECT status FROM intelligence.cf_build_jobs WHERE job_id = ?", String.class, activeCfId))
                 .isEqualTo("RUNNING");
+    }
+
+    @Test
+    void pricingProjectionTransitionEmptyItemsAndOutOfOrderVersion() throws Exception {
+        UUID pLegacy = seedPlace("Legacy Price", 150_000.0, 10, 45.0, List.of("quiet"), 16.050, 108.220);
+        UUID pCleared = seedPlace("Cleared Price", 150_000.0, 10, 45.0, List.of("quiet"), 16.051, 108.221);
+        UUID pOverlap = seedPlace("Overlap Price", 10_000.0, 10, 45.0, List.of("quiet"), 16.052, 108.222);
+
+        // Emit v2 empty items for pCleared -> must override legacy 150_000 and hide from budget filter
+        projections.consume(read(json(pricingEnvelope(pCleared, 2, List.of()))));
+        // Older v1 for pCleared must be ignored
+        projections.consume(read(json(pricingEnvelope(pCleared, 1, List.of(
+                Map.of("offering_id", UUID.randomUUID(), "is_primary", true, "price_min", 150_000, "price_max", 150_000,
+                        "price_unit", "PER_ITEM", "price_status", "VERIFIED", "source_url", "https://example.invalid/old",
+                        "verified_at", Instant.now().toString())
+        )))));
+        assertThat(db.queryForObject("SELECT count(*) FROM intelligence.place_pricing_entries WHERE place_id = ?", Integer.class, pCleared)).isZero();
+        assertThat(db.queryForObject("SELECT pricing_version FROM intelligence.place_pricing_versions WHERE place_id = ?", Long.class, pCleared)).isEqualTo(2L);
+
+        // Emit v1 overlap pricing for pOverlap (50k-150k PER_ITEM)
+        projections.consume(read(json(pricingEnvelope(pOverlap, 1, List.of(
+                Map.of("is_primary", true, "price_min", 50_000, "price_max", 150_000,
+                        "price_unit", "PER_ITEM", "price_status", "VERIFIED", "source_url", "https://example.invalid/menu",
+                        "verified_at", Instant.now().toString())
+        )))));
+
+        var res = serving.rankPublic(null, read(json(Map.of(
+                "topN", 10, "currency", "VND", "destination_id", DEST,
+                "min_budget", 100_000, "max_budget", 200_000, "price_unit", "PER_ITEM", "price_match", "OVERLAP"
+        ))));
+        @SuppressWarnings("unchecked")
+        var items = (List<Map<String, Object>>) res.get("results");
+        var returnedIds = items.stream().map(i -> i.get("place_id").toString()).toList();
+        assertThat(returnedIds).containsExactlyInAnyOrder(pLegacy.toString(), pOverlap.toString());
+    }
+
+    private static Map<String, Object> pricingEnvelope(UUID placeId, long version, List<Map<String, Object>> items) {
+        var env = new LinkedHashMap<String, Object>();
+        env.put("event_id", UUID.randomUUID());
+        env.put("event_type", "catalog.place.pricing.changed.v1");
+        env.put("schema_version", 1);
+        env.put("aggregate_type", "place");
+        env.put("aggregate_id", placeId);
+        env.put("aggregate_version", version);
+        env.put("producer", "catalog");
+        env.put("occurred_at", Instant.now().toString());
+        env.put("correlation_id", UUID.randomUUID());
+        env.put("traceparent", "00-" + "a".repeat(32) + "-" + "b".repeat(16) + "-01");
+        env.put("payload", Map.of("place_id", placeId, "pricing_version", version, "currency", "VND", "items", items));
+        return env;
     }
 }

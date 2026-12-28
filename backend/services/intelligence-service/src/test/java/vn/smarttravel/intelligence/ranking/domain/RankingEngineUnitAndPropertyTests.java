@@ -368,4 +368,99 @@ class RankingEngineUnitAndPropertyTests {
                 .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
                 .hasMessageContaining("TOO_MANY_GEO_UNITS");
     }
+
+    @Test
+    void hardConstraintFilterAppliesOverlapMatrixAndNeverDefaultsBudgetBasis() throws Exception {
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        var serving = new vn.smarttravel.intelligence.ranking.service.RankingServingService(null, null, null, null, null);
+        var cfg = RankingConfig.baseline();
+
+        // budget_basis must NOT default to PER_PERSON when omitted
+        var reqBody = json.createObjectNode();
+        reqBody.put("topN", 10);
+        reqBody.put("currency", "VND");
+        reqBody.put("min_budget", 100_000);
+        reqBody.put("max_budget", 200_000);
+        var parsedNoUnit = serving.parseAndValidateRequest(reqBody, cfg);
+        assertThat(parsedNoUnit.budgetBasis()).isNull();
+        assertThat(parsedNoUnit.priceUnit()).isNull();
+
+        UUID idOverlap = UUID.fromString("21000000-0000-4000-8000-000000000001");
+        UUID idTouch = UUID.fromString("21000000-0000-4000-8000-000000000002");
+        UUID idAbove = UUID.fromString("21000000-0000-4000-8000-000000000003");
+        UUID idWrongUnit = UUID.fromString("21000000-0000-4000-8000-000000000004");
+        UUID idSplit = UUID.fromString("21000000-0000-4000-8000-000000000005");
+        UUID idUnknownResidual = UUID.fromString("21000000-0000-4000-8000-000000000006");
+        UUID idOpenHigh = UUID.fromString("21000000-0000-4000-8000-000000000007");
+        UUID idOpenLow = UUID.fromString("21000000-0000-4000-8000-000000000008");
+        UUID idFree = UUID.fromString("21000000-0000-4000-8000-000000000009");
+        UUID idLegacyFallback = UUID.fromString("21000000-0000-4000-8000-000000000010");
+
+        List<PlaceSnapshot> candidates = List.of(
+                withPricing(idOverlap, List.of(entry(50_000.0, 150_000.0, PriceUnit.PER_ITEM, PriceStatus.VERIFIED))),
+                withPricing(idTouch, List.of(entry(200_000.0, 300_000.0, PriceUnit.PER_ITEM, PriceStatus.VERIFIED))),
+                withPricing(idAbove, List.of(entry(250_000.0, 350_000.0, PriceUnit.PER_ITEM, PriceStatus.VERIFIED))),
+                withPricing(idWrongUnit, List.of(entry(150_000.0, 150_000.0, PriceUnit.PER_TICKET, PriceStatus.VERIFIED))),
+                withPricing(idSplit, List.of(
+                        entry(50_000.0, 50_000.0, PriceUnit.PER_ITEM, PriceStatus.VERIFIED),
+                        entry(250_000.0, 250_000.0, PriceUnit.PER_ITEM, PriceStatus.VERIFIED))),
+                // P3-06: synced with empty entries, even though legacy priceMin=150000 still sits on place_features
+                withPricing(idUnknownResidual, 150_000.0, List.of()),
+                withPricing(idOpenHigh, List.of(entry(50_000.0, null, PriceUnit.PER_ITEM, PriceStatus.VERIFIED))),
+                withPricing(idOpenLow, List.of(entry(null, 150_000.0, PriceUnit.PER_ITEM, PriceStatus.VERIFIED))),
+                withPricing(idFree, List.of(entry(0.0, 0.0, PriceUnit.PER_TICKET, PriceStatus.FREE))),
+                // P3-2: unmigrated place (hasPricingProjection=false) keeps legacy filter (null basis accepts any unit)
+                new PlaceSnapshot(idLegacyFallback, 1L, 1L, "PUBLISHED", "Legacy", null, "Addr", null,
+                        Set.of(CAT_CAFE), null, Set.of(DEST_DN), Set.of(), Set.of(),
+                        150_000.0, 150_000.0, "VND", null, 16.05, 108.22,
+                        5, 22.0, 2, true, SpaceType.BOTH, List.of(), NOW, NOW, null, false, List.of())
+        );
+
+        var filter = new HardConstraintFilter();
+        var overlapReq = new RankingRequest(
+                20, "VND", null, DEST_DN, null, Set.of(), Set.of(), Set.of(), Map.of(),
+                100_000.0, 200_000.0, null, null, null, null, null,
+                null, null, null, null, "Asia/Ho_Chi_Minh", false, false, null, NOW,
+                PriceUnit.PER_ITEM, PriceMatchMode.OVERLAP, false
+        );
+        assertThat(filter.filter(candidates, overlapReq, cfg, Set.of()).passed())
+                .extracting(c -> c.place().placeId())
+                .containsExactlyInAnyOrder(idOverlap, idTouch, idOpenHigh, idOpenLow, idLegacyFallback);
+
+        var includeUnknownReq = new RankingRequest(
+                20, "VND", null, DEST_DN, null, Set.of(), Set.of(), Set.of(), Map.of(),
+                100_000.0, 200_000.0, null, null, null, null, null,
+                null, null, null, null, "Asia/Ho_Chi_Minh", false, true, null, NOW,
+                PriceUnit.PER_ITEM, PriceMatchMode.OVERLAP, false
+        );
+        assertThat(filter.filter(candidates, includeUnknownReq, cfg, Set.of()).passed())
+                .extracting(c -> c.place().placeId())
+                .contains(idUnknownResidual);
+
+        // FREE matches regardless of requested priceUnit (PER_ITEM vs PER_TICKET)
+        var freeReq = new RankingRequest(
+                20, "VND", null, DEST_DN, null, Set.of(), Set.of(), Set.of(), Map.of(),
+                null, null, null, null, null, null, null,
+                null, null, null, null, "Asia/Ho_Chi_Minh", false, false, null, NOW,
+                PriceUnit.PER_ITEM, PriceMatchMode.OVERLAP, true
+        );
+        assertThat(filter.filter(candidates, freeReq, cfg, Set.of()).passed())
+                .extracting(c -> c.place().placeId())
+                .containsExactly(idFree);
+    }
+
+    private static PricingEntry entry(Double min, Double max, PriceUnit unit, PriceStatus status) {
+        return new PricingEntry(UUID.randomUUID(), true, min, max, "VND", unit, status, "https://example.invalid/p", NOW);
+    }
+
+    private static PlaceSnapshot withPricing(UUID id, List<PricingEntry> entries) {
+        return withPricing(id, null, entries);
+    }
+
+    private static PlaceSnapshot withPricing(UUID id, Double legacyPrice, List<PricingEntry> entries) {
+        return new PlaceSnapshot(id, 1L, 1L, "PUBLISHED", "P " + id, null, "Addr", null,
+                Set.of(CAT_CAFE), null, Set.of(DEST_DN), Set.of(), Set.of(),
+                legacyPrice, legacyPrice, "VND", null, 16.05, 108.22,
+                5, 22.0, 2, true, SpaceType.BOTH, List.of(), NOW, NOW, null, true, entries);
+    }
 }

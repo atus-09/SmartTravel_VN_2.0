@@ -67,6 +67,13 @@
       ],
       "kind": "event"
     },
+    "catalog.place.pricing.changed.v1": {
+      "producer": "catalog",
+      "consumers": [
+        "intelligence"
+      ],
+      "kind": "event"
+    },
     "catalog.place.visibility-changed.v1": {
       "producer": "catalog",
       "consumers": [

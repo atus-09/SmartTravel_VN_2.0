@@ -6,6 +6,7 @@
   "events/catalog.destination.changed.v1.schema.json": "7beaaa6151a68ee479ac6e2e260bd266e290dc13fc30450ad874a84c85026ddf",
   "events/catalog.place-import.applied.v1.schema.json": "01e0a0d4f6aaf443143389da5bd2695c34124025a8e979a78d461a7910b0712a",
   "events/catalog.place-import.rejected.v1.schema.json": "7d2e982c48b17ef30f618508725a35afe986601704ddd6ecafebc1fe2b196879",
+  "events/catalog.place.pricing.changed.v1.schema.json": "9bdf6631da551294eafdb63432ff6573e1dc289170b9dfe4ef1d51e51166bc57",
   "events/catalog.place.upserted.v1.schema.json": "db135b6419745687c7b141aebc2894c402b065d6619ee4b44ef57fa8daeaea4f",
   "events/catalog.place.visibility-changed.v1.schema.json": "67fb779cbfb10ef5cb6573d63f10357417abe58c8d5c3ea5e2025a27ce544200",
   "events/community.contribution.apply-requested.v1.schema.json": "5eb4b27cddfbe615e6be562b1be85837da040c62f559af85d4c7368ff46a3730",
@@ -36,6 +37,7 @@
   "fixtures/events/catalog.destination.changed.v1.json": "f0ecb42436239494ca4cae82a5d44172c2eb7ecb817cd2d80571a2a0073f419b",
   "fixtures/events/catalog.place-import.applied.v1.json": "220210ea25f13542db178932d7c0006e238bbdd5ee74324be3012c2509c8c619",
   "fixtures/events/catalog.place-import.rejected.v1.json": "6193167c7c5d1e5812377d368ab8b92f8a3c42f5b5d18223a6ab779115e895b8",
+  "fixtures/events/catalog.place.pricing.changed.v1.json": "b921f80a01091f92d07e7ed72028da41a5b0aead564ed4082571b63e17b8f0db",
   "fixtures/events/catalog.place.upserted.v1.json": "019824b2bf70f28c6d1dc0232ebc7888586a85fa7b6bf2342542abc352f5c575",
   "fixtures/events/catalog.place.visibility-changed.v1.json": "db9c514524062f51cf1d58956ce8f8159c4c4075936137c0339d11533082b3e7",
   "fixtures/events/community.contribution.apply-requested.v1.json": "8e6eb52392c7bc6a21c286cd151941a1cb5a170e70ff6b6da7440310c97f66a1",
@@ -70,5 +72,5 @@
   "openapi/text.txt": "110c8f71241e1e2dea48f7afca114889a08b5905b36de87ac67fd24c2f842284",
   "openapi/trip.yaml": "467a536b1844c729aaf0aacb7616e8e3c78aaebbce589899dd8d7c387f082443",
   "README.md": "ee5c33cb952bc13404f13ca78870b797659517ce1ae60b22449079b11771f1b1",
-  "registry.json": "b84b2c1c5c58b54ca38b43703535bc8ed76bf51d8bb8c794ef0cd2a631da2d2e"
+  "registry.json": "3adc2ec91b1d73c79439c3d7a3cfa0954c7b5f2fa7e0c15822da2172c85a8939"
 }

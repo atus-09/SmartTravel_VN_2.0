@@ -22,4 +22,17 @@ class EventContractsTests {
         var wrongVersion=event.deepCopy();wrongVersion.put("aggregate_version",event.path("aggregate_version").asLong()+1);
         assertThrows(RuntimeException.class,()->contracts.validate(wrongVersion));
     }
+    @Test void placePricingChangedEventValidatesAggregateVersionAndForbidsInternalNote() throws Exception {
+        var json=new ObjectMapper();
+        ObjectNode event=(ObjectNode)json.readTree(java.nio.file.Files.readString(java.nio.file.Path.of("../../contracts/fixtures/events/catalog.place.pricing.changed.v1.json")));
+        event.put("occurred_at",java.time.Instant.now().toString());
+        var contracts=new EventContracts();
+        assertDoesNotThrow(()->contracts.validate(event));
+        var wrongPlace=event.deepCopy();wrongPlace.put("aggregate_id",java.util.UUID.randomUUID().toString());
+        assertThrows(RuntimeException.class,()->contracts.validate(wrongPlace));
+        var wrongPricingVer=event.deepCopy();wrongPricingVer.put("aggregate_version",event.path("aggregate_version").asLong()+1);
+        assertThrows(RuntimeException.class,()->contracts.validate(wrongPricingVer));
+        var leakedNote=event.deepCopy();((ObjectNode)leakedNote.path("payload").path("items").get(0)).put("price_source_note","internal phone");
+        assertThrows(RuntimeException.class,()->contracts.validate(leakedNote));
+    }
 }

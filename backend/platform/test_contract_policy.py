@@ -71,12 +71,18 @@ class ContractPolicyTests(unittest.TestCase):
         names=set(registry['messages'])
         expected={
             'identity.user.registered.v1','identity.user.status-changed.v1','identity.preferences.changed.v1','identity.user.deletion-requested.v1',
-            'domain.user-data-deleted.v1','catalog.place.upserted.v1','catalog.place.visibility-changed.v1','catalog.destination.changed.v1','catalog.category.changed.v1',
+            'domain.user-data-deleted.v1','catalog.place.upserted.v1','catalog.place.pricing.changed.v1','catalog.place.visibility-changed.v1','catalog.destination.changed.v1','catalog.category.changed.v1',
             'community.rating-summary.changed.v1','community.review.changed.v1','community.review.reported.v1','community.favorite.changed.v1','community.contribution.apply-requested.v1',
             'catalog.contribution.applied.v1','catalog.contribution.rejected.v1','catalog.business-claim.reviewed.v1',
             'trip.item.added.v1','trip.changed.v1','ingestion.place.upsert-requested.v1','catalog.place-import.applied.v1','catalog.place-import.rejected.v1',
             'ingestion.source-policy.changed.v1','intelligence.model.deployed.v1'}
         self.assertEqual(names,expected)
+        pricing=json.loads((ROOT/'events/catalog.place.pricing.changed.v1.schema.json').read_text(encoding='utf-8'))['properties']['payload']['properties']
+        item_props=pricing['items']['items']['properties']
+        self.assertNotIn('price_source_note',item_props)
+        self.assertNotIn('price_source_note',pricing)
+        self.assertEqual(set(item_props['price_status']['enum']),{'VERIFIED','FREE'})
+        self.assertEqual(set(item_props['price_unit']['enum']),{'PER_ITEM','PER_PERSON','PER_TICKET','PER_VISIT','PER_NIGHT',None})
     def test_no_sql_or_domain_entity_types_cross_contract(self):
         for file in (ROOT/'openapi').glob('*.yaml'):
             text=file.read_text(encoding='utf-8').lower()
