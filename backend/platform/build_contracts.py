@@ -170,6 +170,18 @@ SEGMENT = obj({'segment_id':U,'destination_id':U,'start_date':D,'end_date':D,'ve
 DAY = obj({'day_id':U,'date':D,'start_time':TIME,'version':V})
 ITEM = obj({'item_id':U,'place_id':U,'note':{'type':'string','minLength':0,'maxLength':1024},'duration_minutes':{'type':'integer','minimum':0},'planned_start':NULLABLE_TIME,'activity_type':ACTIVITY_TYPE,'locked':B,'rank':N,'source_version':V,'snapshot':CATALOG_PLACE,'version':V})
 TRANSFER = obj({'transfer_id':U,'from_item_id':U,'to_item_id':U,'mode':enum('WALK','DRIVE','MOTORBIKE','BICYCLE'),'distance_m':N,'duration_seconds':{'type':['integer','null'],'minimum':0},'fallback':B,'version':V})
+TRIP_FESTIVAL_MATCH = obj({
+    'match_id':U,'trip_id':U,'trip_destination_id':U,'destination_name':NULLABLE_TEXT,
+    'festival_id':U,'schedule_id':U,'festival_name':S,'festival_version':V,
+    'place_id':NULLABLE_UUID,'place_name':NULLABLE_TEXT,'source_url':NULLABLE_TEXT,
+    'cancel_reason':NULLABLE_TEXT,'matched_from':T,'matched_until':T,
+    'match_confidence':enum('CONFIRMED','NEEDS_VERIFICATION'),
+    'match_status':enum('ACTIVE','CANCELLED','STALE'),
+    'dismissed_at':NULLABLE_TS,'added_item_id':NULLABLE_UUID,'version':V
+}, ['match_id','trip_id','trip_destination_id','festival_id','schedule_id','festival_name','festival_version','matched_from','matched_until','match_confidence','match_status','version'])
+TRIP_FESTIVAL_LIST = obj({'items':arr(TRIP_FESTIVAL_MATCH, 200),'catalog_unavailable':B,'as_of':T,'watermark':V})
+TRIP_FESTIVAL_ADD = obj({'day_id':U,'planned_start':NULLABLE_TIME,'duration_minutes':{'type':'integer','minimum':0,'maximum':1440},'note':{'type':'string','minLength':0,'maxLength':1024}}, ['day_id'])
+TRIP_FESTIVAL_DISMISS = obj({}, [])
 POLICY = obj({'source_id':U,'source_version':V,'license_version':S,'allow_storage':B,'allow_training':B,'status':enum('PERMITTED','REVOKED')})
 SOURCE = obj({**POLICY['properties'],'name':S,'uri':{'type':'string','format':'uri'},'secret_reference':S,'version':V})
 JOB = obj({'job_id':U,'source_id':U,'status':enum('QUEUED','RUNNING','SUCCEEDED','PARTIAL','FAILED','CANCELLED'),'mode':enum('FULL','INCREMENTAL','REPLAY'),'checkpoint':{'type':['string','null']},'version':V})
@@ -364,6 +376,9 @@ op('trip','/api/v1/trips/{trip_id}/days/{day_id}/items/order','put','orderTripIt
 crud('trip','/api/v1/trips/{trip_id}/transfers',TRANSFER,'transfer_id',obj({'from_item_id':U,'to_item_id':U,'mode':enum('WALK','DRIVE','MOTORBIKE','BICYCLE')}))
 op('trip','/api/v1/trips/{trip_id}/route-estimates','post','estimateRoute',obj({'from_item_id':U,'to_item_id':U,'mode':enum('WALK','DRIVE','MOTORBIKE','BICYCLE')}),TRANSFER)
 op('trip','/api/v1/trips/{trip_id}/snapshots/refresh','post','refreshSnapshots',obj({'item_ids':arr(U)}),ACK,202,version=True,idem=True)
+op('trip','/api/v1/trips/{trip_id}/festivals','get','listTripFestivals',response=TRIP_FESTIVAL_LIST,scope='trip:read')
+op('trip','/api/v1/trips/{trip_id}/festivals/{match_id}/add-to-itinerary','post','addTripFestivalToItinerary',request=TRIP_FESTIVAL_ADD,response=ITEM,code=201,scope='trip:write',version=True,idem=True)
+op('trip','/api/v1/trips/{trip_id}/festivals/{match_id}/dismiss','post','dismissTripFestival',request=TRIP_FESTIVAL_DISMISS,response=TRIP_FESTIVAL_MATCH,code=200,scope='trip:write',version=True,idem=True)
 # Ingestion admin-only durable workflow; never accepts plaintext connector secrets.
 crud('ingestion','/api/v1/admin/data-sources',SOURCE,'source_id',obj({'name':S,'uri':{'type':'string','format':'uri'},'secret_reference':S,'license_version':S,'allow_storage':B,'allow_training':B}))
 op('ingestion','/api/v1/admin/data-sources/{source_id}/policy','patch','updateSourcePolicy',patch(POLICY,['source_id','source_version']),POLICY,version=True)

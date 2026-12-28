@@ -378,7 +378,10 @@
       "trip_api_v1_trips_trip_id_transfers_update",
       "trip_api_v1_trips_trip_id_transfers_delete",
       "estimateRoute",
-      "refreshSnapshots"
+      "refreshSnapshots",
+      "listTripFestivals",
+      "addTripFestivalToItinerary",
+      "dismissTripFestival"
     ],
     "ingestion": [
       "ingestion_api_v1_admin_data_sources_list",

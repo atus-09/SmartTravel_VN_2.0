@@ -95,4 +95,50 @@ public class CatalogAdapter {
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY,"DESTINATION_UNAVAILABLE");
         }catch(org.springframework.web.server.ResponseStatusException e){throw e;}catch(Exception e){if(e instanceof InterruptedException)Thread.currentThread().interrupt();throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,"CATALOG_UNAVAILABLE");}
     }
+    /** Reads ALL pages of public festivals for a destination/date window (Plan 02 Phase 7A, X19). */
+    @SuppressWarnings("unchecked") public List<Map<String,Object>> listFestivalsForDestination(UUID destinationId, java.time.LocalDate from, java.time.LocalDate to) {
+        try {
+            var all = new ArrayList<Map<String,Object>>();
+            String cursor = null;
+            var seen = new HashSet<String>();
+            do {
+                String path = "/api/v1/festivals?destinationId=" + destinationId + "&from=" + from + "&to=" + to + "&limit=20"
+                        + (cursor == null ? "" : "&cursor=" + java.net.URLEncoder.encode(cursor, java.nio.charset.StandardCharsets.UTF_8));
+                var req = HttpRequest.newBuilder(URI.create(base + path)).timeout(TIMEOUT).GET().build();
+                var res = http.send(req, new vn.smarttravel.trip.shared.http.LimitedBodyHandler(262144));
+                require(res.statusCode() == 200, 503, "CATALOG_UNAVAILABLE");
+                var page = json.readValue(res.body(), Map.class);
+                require(page.get("items") instanceof List<?>, 503, "CATALOG_INVALID_RESPONSE");
+                for (Object item : (List<?>) page.get("items")) {
+                    require(item instanceof Map<?,?>, 503, "CATALOG_INVALID_RESPONSE");
+                    all.add((Map<String,Object>) item);
+                }
+                Object next = page.get("next_cursor");
+                require(next == null || next instanceof String, 503, "CATALOG_INVALID_RESPONSE");
+                cursor = (String) next;
+                require(cursor == null || (!cursor.isBlank() && cursor.length() <= 1024 && seen.add(cursor)), 503, "CATALOG_INVALID_RESPONSE");
+            } while (cursor != null);
+            return all;
+        } catch (org.springframework.web.server.ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "CATALOG_UNAVAILABLE");
+        }
+    }
+    /** Reads festival detail distinguishing 200 (incl. compact CANCELLED view), 404 (empty), and 503/timeout (X3). */
+    @SuppressWarnings("unchecked") public Optional<Map<String,Object>> getFestival(UUID festivalId) {
+        try {
+            var req = HttpRequest.newBuilder(URI.create(base + "/api/v1/festivals/" + festivalId)).timeout(TIMEOUT).GET().build();
+            var res = http.send(req, new vn.smarttravel.trip.shared.http.LimitedBodyHandler(262144));
+            if (res.statusCode() == 404) return Optional.empty();
+            require(res.statusCode() == 200, 503, "CATALOG_UNAVAILABLE");
+            return Optional.of((Map<String,Object>) json.readValue(res.body(), Map.class));
+        } catch (org.springframework.web.server.ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "CATALOG_UNAVAILABLE");
+        }
+    }
 }

@@ -91,6 +91,7 @@ import { TripStopSheet } from './TripStopSheet';
 import { TripAddPlaceSheet } from './TripAddPlaceSheet';
 import { TripOptimizeDialog } from './TripOptimizeDialog';
 import { TripSettingsSheet } from './TripSettingsSheet';
+import { TripFestivalBanner } from './TripFestivalBanner';
 
 const BADGE_STATUS_MAP: Record<string, string> = {
   ongoing: 'ACTIVE',
@@ -1067,6 +1068,37 @@ export function TripWorkspacePage({
           )}
         </div>
       )}
+
+      {/* Plan 02 Phase 7A: Matching local festivals banner */}
+      <TripFestivalBanner
+        festivals={ws.festivals}
+        catalogUnavailable={ws.festivalsUnavailable}
+        days={ws.days}
+        activeDayId={ws.dayId}
+        disabled={ws.disabled || isTerminalTrip}
+        onAdd={async (match, targetDayId) => {
+          const outcome = await ws.addFestivalToItinerary(match, targetDayId);
+          if (outcome.ok) {
+            showToast(
+              text('Đã thêm lễ hội vào lịch trình.', 'Added festival to itinerary.'),
+              'success',
+            );
+          } else {
+            showToast(formatTripError(outcome.error, locale), 'warning');
+          }
+        }}
+        onDismiss={async match => {
+          const outcome = await ws.dismissFestival(match);
+          if (outcome.ok) {
+            showToast(
+              text('Đã bỏ qua gợi ý lễ hội.', 'Festival suggestion dismissed.'),
+              'success',
+            );
+          } else {
+            showToast(formatTripError(outcome.error, locale), 'warning');
+          }
+        }}
+      />
 
       {/* Main 3-column Itinerary Workspace wrapped with persistent DndContext */}
       <DndContext
