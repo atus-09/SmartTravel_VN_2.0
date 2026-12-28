@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { PlaceCard } from '../../shared/patterns/PlaceCard';
 import { PlaceDetailPage } from './PlaceDetailPage';
 import { Button, EmptyState, ErrorState, Icon, Skeleton } from '../../shared/ui';
+import { WakingNotice } from '../../shared/patterns/WakingNotice';
 import type { TravelClient, Resource, Page } from '../../shared/api';
 import { useToast } from '../../app/providers/ToastProvider';
 import { useAuth } from '../../app/providers/AuthProvider';
@@ -1040,14 +1041,17 @@ export function ExploreSection({
         {error ? (
           <ErrorState onRetry={() => void loadPlaces(appliedQuery, category)} />
         ) : loading && !places.length ? (
-          <div
-            className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 lg:gap-6"
-            aria-label={text('Đang tải điểm đến', 'Loading destinations')}
-          >
-            {[0, 1, 2, 3, 4, 5].map(n => (
-              <Skeleton key={n} className="h-[340px] w-full rounded-[20px]" />
-            ))}
-          </div>
+          <>
+            <WakingNotice />
+            <div
+              className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 lg:gap-6"
+              aria-label={text('Đang tải điểm đến', 'Loading destinations')}
+            >
+              {[0, 1, 2, 3, 4, 5].map(n => (
+                <Skeleton key={n} className="h-[340px] w-full rounded-[20px]" />
+              ))}
+            </div>
+          </>
         ) : (
           <>
             {visible.length > 0 && (

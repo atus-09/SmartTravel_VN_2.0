@@ -9,3 +9,4 @@
 /.env*.tmp
 # B2 public snapshot is generated from anonymous API responses during build.
 frontend/public/data/b2/places-preview.json
+frontend/public/data/b2/catalog-snapshot.json

@@ -3,6 +3,9 @@ import { ApiError, type ApiErrorBody, type RequestOptions, type ServiceName } fr
 
 const retryAfter = new WeakMap<ApiError, number>();
 
+// Measured cold start of Gateway then Catalog is 42 to 66 seconds.
+const PUBLIC_READ_BUDGET_MS = 90_000;
+
 const DEFAULT_ERROR: ApiErrorBody = { code: 'CLIENT_ERROR', message: 'Unexpected API response', traceId: 'unavailable', fieldErrors: [] };
 
 function isPublicReadPath(service: ServiceName, path: string): boolean {
@@ -64,12 +67,12 @@ export class ApiClient {
       && anonymous && !hasAuthorization && isPublicReadPath(service, path);
     // An anonymous public request keeps its identity if login occurs during backoff.
     const attemptOptions = retryable ? { ...options, authenticated: false } : options;
-    const deadline = Date.now() + 65_000;
+    const deadline = Date.now() + PUBLIC_READ_BUDGET_MS;
     for (let attempt = 0; ; attempt++) {
       const remaining = deadline - Date.now();
       try {
         return await this.requestOnce<TResponse, TBody>(service, path, attemptOptions,
-          Math.min(this.timeoutMs ?? (retryable ? 45_000 : 20_000), remaining));
+          Math.min(this.timeoutMs ?? (retryable ? 45_000 : 60_000), remaining));
       } catch (error) {
         // Explicit caller deadlines retain their single-attempt contract.
         if (!retryable || this.timeoutMs !== undefined || attempt >= 2 || options.signal?.aborted

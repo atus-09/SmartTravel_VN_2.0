@@ -3,12 +3,14 @@ import { useAppPreferences } from '../../app/providers/AppPreferences';
 import { useAuth } from '../../app/providers/AuthProvider';
 import { type Resource, type TravelClient } from '../../shared/api';
 import { Badge, Button, Card, EmptyState, ErrorState, Icon, Skeleton } from '../../shared/ui';
+import { WakingNotice } from '../../shared/patterns/WakingNotice';
 import { Pagination } from '../../shared/ui/Pagination';
 import { useProgressiveRanking } from './useProgressiveRanking';
 import { InteractiveMap, validCoordinates, type MapPoint } from '../places/InteractiveMap';
 import { PlaceDetailPage } from '../places/PlaceDetailPage';
 import { hydratePlaceWithOpenData, hydratePlacesWithOpenData, loadOpenDataPlaces } from '../places/osmCatalog';
 import { cachedFirstPlacesPage, cachedTaxonomy, dedupePlacesById, fetchAllRemainingPlaces } from '../places/catalogCache';
+import { fetchCatalogSnapshot } from '../places/publicPreview';
 import { AddToTripModal } from './AddToTripModal';
 import { NEARBY_GROUP_SPECS, type NearbyGroupKey } from './categoryGroups';
 import { NearbyOriginBar, resolveDefaultNearbyOrigin } from './NearbyOriginBar';
@@ -127,6 +129,8 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [catalogError, setCatalogError] = useState('');
 
+  const [savedAt, setSavedAt] = useState<string | null>(null);
+
   const [sort, setSort] = useState('recommended');
   const [collecting, setCollecting] = useState(false);
   const [favoriteIds, setFavoriteIds] = useState<Set<string>>(new Set());
@@ -162,6 +166,20 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
     const seq = ++metadataSeqRef.current;
     setCatalogError('');
     setCatalogLoading(true);
+    // Static copy of the public catalog: readable while the API wakes up or is down.
+    let liveReady = false;
+    let snapshotShown = false;
+    const snapshot = fetchCatalogSnapshot().then(saved => {
+      if (!saved || liveReady || seq !== metadataSeqRef.current) return;
+      const items = saved.items.filter(p => !isTestFixture(p));
+      if (!items.length) return;
+      snapshotShown = true;
+      setCatalogPlaces(items);
+      setCategories(old => (old.length ? old : saved.categories));
+      setSavedAt(saved.generatedAt);
+      setCollecting(true);
+      setCatalogLoading(false);
+    });
     try {
       void cachedTaxonomy(travel, 'tags').then(rows => {
         if (seq === metadataSeqRef.current) setTags(rows.filter(t => !isTestFixture(t)));
@@ -175,19 +193,25 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
         cachedTaxonomy(travel, 'destinations').catch(() => [] as Resource[]),
       ]).then(([categories, units, destinations]) => {
         if (seq !== metadataSeqRef.current) return;
-        setCategories(categories.filter(c => !isTestFixture(c)));
+        if (categories.length) setCategories(categories.filter(c => !isTestFixture(c)));
         setGeographicUnits(units.filter(g => !isTestFixture(g)));
         setDestinations(destinations.filter(d => !isTestFixture(d)));
       });
       const firstPage = await cachedFirstPlacesPage(travel, 12);
       if (seq !== metadataSeqRef.current) return;
       const firstItems = (firstPage.items ?? []).filter(p => !isTestFixture(p));
-      setCatalogPlaces(firstItems);
-      setCatalogLoading(false);
+      // Keep the complete saved list on screen until the complete live list replaces it.
+      if (!snapshotShown) {
+        liveReady = true;
+        setCatalogPlaces(firstItems);
+        setCatalogLoading(false);
+      }
       setCollecting(Boolean(firstPage.next_cursor));
       const rows = firstPage.next_cursor ? await fetchAllRemainingPlaces(travel, firstPage) : firstItems;
       if (seq !== metadataSeqRef.current) return;
       const clean = dedupePlacesById(rows).filter(p => !isTestFixture(p));
+      liveReady = true;
+      setSavedAt(null);
       setCatalogPlaces(clean);
       setCollecting(false);
       const [openData] = await Promise.all([data, taxonomy]);
@@ -195,8 +219,10 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
         setCatalogPlaces(hydratePlacesWithOpenData(clean, openData));
       }
     } catch {
+      await snapshot;
       if (seq === metadataSeqRef.current) {
         setCollecting(false);
+        if (snapshotShown) return;
         setCatalogError(text('Chưa tải được đầy đủ địa điểm. Vui lòng thử lại.', 'Could not load all places. Please try again.'));
         setCatalogLoading(false);
       }
@@ -846,16 +872,35 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
           </div>
         )}
         {catalogError && <ErrorState message={catalogError} onRetry={() => void loadMetadata()} />}
-        {catalogError && !activeMapItems.length ? null : catalogLoading || (!isNearbyDefaultMode && ranking.waiting) || (collecting && !activeMapItems.length) ? (
-          <div
-            aria-busy="true"
-            aria-label={text('Đang tải danh sách gợi ý', 'Loading recommendations')}
-            className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 lg:gap-6"
-          >
-            {Array.from({ length: 6 }, (_, idx) => (
-              <Skeleton key={idx} className="h-[380px] w-full rounded-[20px]" />
-            ))}
+        {savedAt && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[var(--color-border)] bg-[var(--status-info-bg)] px-4 py-2.5 text-[14px] text-[var(--status-info-fg)]">
+            <p role="status" className="m-0">
+              {text('Dữ liệu đã lưu', 'Saved places')} | {new Date(savedAt).toLocaleString(locale === 'en' ? 'en-GB' : 'vi-VN')}
+              {' | '}
+              {collecting
+                ? text('Đang cập nhật dữ liệu...', 'Updating places...')
+                : text('Chưa kết nối được máy chủ. Bạn vẫn có thể xem các địa điểm đã lưu.', 'Server unavailable. You can still browse saved places.')}
+            </p>
+            {!collecting && (
+              <Button variant="outline" size="sm" icon="refresh" onClick={() => void loadMetadata()}>
+                {text('Thử lại', 'Retry')}
+              </Button>
+            )}
           </div>
+        )}
+        {catalogError && !activeMapItems.length ? null : catalogLoading || (!isNearbyDefaultMode && ranking.waiting) || (collecting && !activeMapItems.length) ? (
+          <>
+            <WakingNotice />
+            <div
+              aria-busy="true"
+              aria-label={text('Đang tải danh sách gợi ý', 'Loading recommendations')}
+              className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 lg:gap-6"
+            >
+              {Array.from({ length: 6 }, (_, idx) => (
+                <Skeleton key={idx} className="h-[380px] w-full rounded-[20px]" />
+              ))}
+            </div>
+          </>
         ) : showMap ? (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-[420px_minmax(0,1fr)] lg:items-start">
             <div className="flex flex-col gap-3">

@@ -67,6 +67,7 @@ jobs:
           done
           node scripts/browser-phase2-explore.mjs
           node scripts/browser-b2-preview.mjs
+          node scripts/browser-server-waking.mjs
           node scripts/browser-phase3-explore-pricing.mjs
           node scripts/browser-nearby-privacy.mjs
           node scripts/browser-progressive-ranking.mjs
