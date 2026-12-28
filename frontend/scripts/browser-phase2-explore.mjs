@@ -12,6 +12,7 @@ const UNITS = [
   { id: 'dn', level: 'PROVINCE', code: '48', name: 'Đà Nẵng', name_en: 'Da Nang', parent_id: 'vn', status: 'ACTIVE', aliases: ['Quảng Nam'] },
   { id: 'hcm', level: 'PROVINCE', code: '79', name: 'TP. Hồ Chí Minh', name_en: 'Ho Chi Minh City', parent_id: 'vn', status: 'ACTIVE', aliases: ['Sài Gòn'] },
   { id: 'hn-w1', level: 'WARD', code: '01-W1', name: 'Phường Quảng An', parent_id: 'hn', status: 'ACTIVE', aliases: [] },
+  { id: 'hn-w2', level: 'WARD', code: '01-W2', name: 'Phường Hoàn Kiếm', parent_id: 'hn', status: 'ACTIVE', aliases: [] },
   { id: 'hcm-w1', level: 'WARD', code: '79-W1', name: 'Phường Bến Nghé', parent_id: 'hcm', status: 'ACTIVE', aliases: [] },
   { id: 'q1-dist', level: 'DISTRICT', code: 'D-Q1', name: 'Quận 1', parent_id: 'hcm', status: 'ACTIVE', aliases: [] },
 ];
@@ -19,12 +20,14 @@ const UNITS = [
 const DESTINATIONS = [
   { destination_id: 'dest-hn-wide', name: 'Hà Nội ngàn năm', status: 'ACTIVE', geographic_unit_ids: ['hn'], aliases: [] },
   { destination_id: 'dest-ho-tay', name: 'Hồ Tây', status: 'ACTIVE', geographic_unit_ids: ['hn-w1'], aliases: [] },
+  { destination_id: 'dest-hoan-kiem', name: 'Hoàn Kiếm', status: 'ACTIVE', geographic_unit_ids: ['hn-w2'], aliases: [] },
   { destination_id: 'dest-q1', name: 'Trung tâm Quận 1', status: 'ACTIVE', geographic_unit_ids: ['hcm-w1'], aliases: ['Quận 1'] },
 ];
 
 const PLACES = [
   { place_id: 'p-1', name: 'Chợ Trung Tâm', address: '12 Đường Lê Lợi, Hà Nội', geographic_unit_id: 'hn-w1', destination_ids: ['dest-ho-tay'], latitude: 21.053, longitude: 105.822, category_ids: ['c-1'], price_min: 50000, rating_avg: 4.6, review_count: 10, status: 'PUBLISHED', version: 1 },
   { place_id: 'p-2', name: 'Chợ Trung Tâm', address: '45 Đường Bạch Đằng, Đà Nẵng', geographic_unit_id: 'dn', destination_ids: [], latitude: 16.06, longitude: 108.22, category_ids: ['c-1'], price_min: 60000, rating_avg: 4.4, review_count: 8, status: 'PUBLISHED', version: 1 },
+  { place_id: 'p-4', name: 'Đền Ngọc Sơn', address: 'Đinh Tiên Hoàng', geographic_unit_id: 'hn-w2', destination_ids: ['dest-hoan-kiem'], latitude: 20.95, longitude: 105.95, category_ids: ['c-1'] },
   { place_id: 'p-3', name: 'Nhà thờ Đức Bà', address: 'Quận 1, TP.HCM', geographic_unit_id: 'hcm-w1', destination_ids: ['dest-q1'], latitude: 10.779, longitude: 106.699, category_ids: ['c-1'], price_min: 0, rating_avg: 4.8, review_count: 30, status: 'PUBLISHED', version: 1 },
 ];
 
@@ -70,7 +73,7 @@ try {
     if (reqUrl.pathname.endsWith('/places')) {
       const gid = reqUrl.searchParams.get('geographicUnitId');
       const did = reqUrl.searchParams.get('destinationId');
-      const items = PLACES.filter(p => (!gid || p.geographic_unit_id === gid || (gid === 'hn' && p.geographic_unit_id === 'hn-w1') || (gid === 'hcm' && p.geographic_unit_id === 'hcm-w1')) && (!did || p.destination_ids.includes(did)));
+      const items = PLACES.filter(p => (!gid || p.geographic_unit_id === gid || (gid === 'hn' && p.geographic_unit_id.startsWith('hn-w')) || (gid === 'hcm' && p.geographic_unit_id === 'hcm-w1')) && (!did || p.destination_ids.includes(did)));
       return route.fulfill({ json: { items, next_cursor: null } });
     }
     return route.fulfill({ json: { items: [], next_cursor: null } });
@@ -113,6 +116,17 @@ try {
   assert.ok(page.url().includes('geographicUnitId=hn') && page.url().includes('destinationId=dest-ho-tay'));
   await expect(page.getByRole('button', { name: 'Bỏ điều kiện Hồ Tây' })).toBeVisible();
 
+  // Applying an area must not shrink the area list or zero the counts of other provinces.
+  await areaCombo.click();
+  await expect(page.getByRole('option', { name: 'Hồ Tây (1)', exact: true })).toBeVisible();
+  await expect(page.getByRole('option', { name: 'Hoàn Kiếm (1)', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await provinceCombo.click();
+  await page.getByRole('option', { name: 'TP. Hồ Chí Minh', exact: true }).click();
+  await areaCombo.click();
+  await expect(page.getByRole('option', { name: 'Trung tâm Quận 1 (1)', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+
   await provinceCombo.click();
   await page.getByRole('option', { name: 'Đà Nẵng', exact: true }).click();
   await expect(areaCombo).toBeDisabled();
@@ -139,6 +153,11 @@ try {
   await page.goto(`${baseUrl}kham-pha?geographicUnitId=hn&destinationId=dest-ho-tay`, { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(1000);
   assert.ok(page.url().includes('geographicUnitId=hn') && page.url().includes('destinationId=dest-ho-tay'), `URL pruned prematurely: ${page.url()}`);
+  await page.locator('#diem-den[aria-busy="false"]').waitFor();
+  await areaCombo.click();
+  await expect(page.getByRole('option', { name: 'Hồ Tây (1)', exact: true })).toBeVisible();
+  await expect(page.getByRole('option', { name: 'Hoàn Kiếm (1)', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
   console.log('PASS [4] P2-08 cold URL restoration survives delayed taxonomy');
 
   // 5. P2-12: 375x812 no horizontal overflow, 0 page errors
