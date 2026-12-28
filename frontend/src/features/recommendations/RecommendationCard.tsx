@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import { useAppPreferences } from '../../app/providers/AppPreferences';
 import type { Resource } from '../../shared/api';
 import { cn } from '../../shared/lib/cn';
-import { Button, Icon } from '../../shared/ui';
+import { Badge, Button, Icon } from '../../shared/ui';
 import { placeImageCandidates } from '../places/media';
+import { formatPriceUnitLabel } from './categoryGroups';
 import type { RankedRecommendation } from './recommendation-engine';
 
 export type RecommendationCardVariant = 'catalog' | 'lead' | 'featured' | 'dispatch' | 'compact';
@@ -60,21 +61,31 @@ export function RecommendationCard({
     ? item.place.province.trim()
     : '';
   const conciseLocation = provinceText || item.address || text('Việt Nam', 'Vietnam');
-  const distanceOrCategory =
+  const distanceLabel =
     item.distanceKm !== null
-      ? item.distanceKm < 1
-        ? `${Math.round(item.distanceKm * 1000)} m`
-        : `${item.distanceKm.toFixed(1)} km`
-      : item.categoryLabel;
+      ? locale === 'vi'
+        ? `Cách ${item.distanceKm.toLocaleString('vi-VN', {
+            minimumFractionDigits: item.distanceKm < 10 ? 1 : 0,
+            maximumFractionDigits: 1,
+          })} km (đường chim bay)`
+        : `${item.distanceKm.toFixed(1)} km away (straight-line)`
+      : '';
 
   const priceLabel = (() => {
     const min = item.minPrice;
     const max = item.maxPrice;
-    if (min === null && max === null) return text('Chưa cập nhật', 'Not updated');
-    if ((min ?? 0) === 0 && (max ?? 0) === 0) return text('Miễn phí', 'Free');
+    if (min === null && max === null) return text('Chưa cập nhật giá', 'Price not updated');
     const base = min ?? max ?? 0;
-    if (base === 0) return text('Miễn phí', 'Free');
-    return `${text('Từ', 'From')} ${formatCurrency(base, item.currency)}`;
+    if (base === 0 && (max === null || max === 0)) return text('Miễn phí', 'Free');
+    const unitLabel = formatPriceUnitLabel(item.priceUnit, locale);
+    if (unitLabel) {
+      if (locale === 'vi' && item.currency === 'VND') {
+        return `${base.toLocaleString('vi-VN')} ${unitLabel}`;
+      }
+      return `${formatCurrency(base, item.currency)}${unitLabel}`;
+    }
+    // Known price without price_unit: show raw amount and never invent a unit.
+    return formatCurrency(base, item.currency);
   })();
 
   const handleImageError = () => {
@@ -142,9 +153,14 @@ export function RecommendationCard({
         </div>
         <div className="flex min-w-0 flex-1 flex-col justify-between gap-1 py-0.5 pr-1">
           <div className="flex flex-col gap-0.5">
-            <span className="truncate text-[12px] font-semibold text-[var(--color-link)]">
-              #{item.rank} · {distanceOrCategory}
-            </span>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] font-semibold">
+              <span className="truncate text-[var(--color-link)]">
+                #{item.rank} · {item.categoryLabel}
+              </span>
+              {distanceLabel && (
+                <span className="truncate text-[var(--color-text-secondary)]">{distanceLabel}</span>
+              )}
+            </div>
             <h3 className="m-0 line-clamp-2 text-[15px] leading-[21px] font-bold text-[var(--color-heading)]">
               {item.name}
             </h3>
@@ -159,8 +175,24 @@ export function RecommendationCard({
               <span className="truncate">{item.reasons[0]}</span>
             </p>
           )}
-          <div className="flex items-center justify-between gap-2 pt-0.5">
-            <span className="text-[13px] font-semibold tabular-nums text-[var(--color-text-primary)]">{priceLabel}</span>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px]">
+              {item.rating !== null && item.rating > 0 ? (
+                <span className="inline-flex items-center gap-1 font-semibold tabular-nums text-[var(--color-heading)]">
+                  <Icon name="star" size={12} weight="fill" className="text-[var(--action-primary-bg)]" />
+                  {item.rating.toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-US')}
+                  {item.reviewCount > 0 && (
+                    <span className="font-normal text-[var(--color-text-secondary)]">({item.reviewCount})</span>
+                  )}
+                </span>
+              ) : (
+                <span className="text-[var(--color-text-secondary)]">{text('Chưa có đánh giá', 'No ratings yet')}</span>
+              )}
+              <span className="text-[13px] font-semibold tabular-nums text-[var(--color-text-primary)]">{priceLabel}</span>
+              {item.isBudgetFriendly && (
+                <Badge variant="success">{text('Bình dân', 'Budget-friendly')}</Badge>
+              )}
+            </div>
             <div className="flex items-center gap-1">
               {renderFavoriteButton('h-9 w-9 min-h-9 min-w-9')}
               <Button variant="secondary" size="sm" icon="plus" disabled={busy} onClick={() => onAddToTrip(item.place)}>
@@ -210,8 +242,13 @@ export function RecommendationCard({
       </div>
 
       <div className="flex flex-1 flex-col gap-1.5 px-2.5 pb-2 pt-3">
-        <div className="flex items-center justify-between gap-2 text-[12px] leading-[18px]">
-          <span className="truncate font-semibold text-[var(--color-link)]">{distanceOrCategory}</span>
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[12px] leading-[18px]">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span className="truncate font-semibold text-[var(--color-link)]">{item.categoryLabel}</span>
+            {distanceLabel && (
+              <span className="truncate text-[var(--color-text-secondary)]">{distanceLabel}</span>
+            )}
+          </div>
           <span className="shrink-0 font-semibold tabular-nums text-[var(--color-text-secondary)]">#{item.rank}</span>
         </div>
 
@@ -251,7 +288,12 @@ export function RecommendationCard({
           ) : (
             <span className="text-[var(--color-text-secondary)]">{text('Chưa có đánh giá', 'No ratings yet')}</span>
           )}
-          <span className="font-semibold tabular-nums text-[var(--color-text-primary)]">{priceLabel}</span>
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
+            {item.isBudgetFriendly && (
+              <Badge variant="success">{text('Bình dân', 'Budget-friendly')}</Badge>
+            )}
+            <span className="font-semibold tabular-nums text-[var(--color-text-primary)]">{priceLabel}</span>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-border)] pt-2.5">

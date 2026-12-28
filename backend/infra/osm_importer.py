@@ -29,21 +29,59 @@ from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 import uuid
 
-import osmium
+try:
+    import osmium
+except ImportError:  # Allow dry-run/import/unit tests without native libosmium installed
+    osmium = None  # type: ignore[assignment]
 from PIL import Image
 import requests
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCAL_DIR = ROOT / 'backend' / 'infra' / '.local' / 'osm-import'
 FRONTEND_DATA_FILE = ROOT / 'frontend' / 'public' / 'data' / 'osm-places.json'
+TEMPLATE_MANIFEST_FILE = ROOT / 'frontend' / 'src' / 'features' / 'trips' / 'template-stops.json'
 
 VN_PBF_URL = 'https://download.geofabrik.de/asia/vietnam-latest.osm.pbf'
 FR_PBF_URL = 'https://download.geofabrik.de/europe/france/ile-de-france-latest.osm.pbf'
 USER_AGENT = 'SmartTravelVN-OSM-Importer/1.0 (UIT Graduation Project; educational open-data ingestion)'
 HTTP_TIMEOUT = 25
 OSM_NAMESPACE = uuid.UUID('8f14e45f-ceea-467a-9b90-8c3b2c6f7d22')
+MAX_OPENING_HOURS_SHIFTS = 28
 
-# 5 requested categories with target quota per 50-place region
+CATEGORY_CODES: dict[str, str] = {
+    'Điểm tham quan': 'attraction',
+    'Danh lam thắng cảnh': 'scenic',
+    'Bảo tàng': 'museum',
+    'Nhà hàng': 'restaurant',
+    'Cà phê': 'cafe',
+    'Ẩm thực': 'cuisine',
+    'Khách sạn': 'hotel',
+    'Homestay': 'homestay',
+    'Nhà nghỉ': 'guesthouse',
+    'Hostel': 'hostel',
+    'Nhà nghỉ bình dân': 'motel',
+    'Căn hộ': 'apartment',
+}
+
+ACCOMMODATION_CATEGORIES: set[str] = {
+    'Khách sạn',
+    'Homestay',
+    'Nhà nghỉ',
+    'Hostel',
+    'Nhà nghỉ bình dân',
+    'Căn hộ',
+}
+
+PLAY_FOOD_CATEGORIES: set[str] = {
+    'Điểm tham quan',
+    'Danh lam thắng cảnh',
+    'Bảo tàng',
+    'Nhà hàng',
+    'Cà phê',
+    'Ẩm thực',
+}
+
+# Target quota per region (accommodation buckets are additive on top of region limit)
 TARGET_QUOTAS: dict[str, int] = {
     'Nhà hàng': 10,
     'Cà phê': 10,
@@ -51,6 +89,17 @@ TARGET_QUOTAS: dict[str, int] = {
     'Bảo tàng': 8,
     'Ẩm thực': 7,
 }
+
+ACCOMMODATION_QUOTAS: dict[str, int] = {
+    'Khách sạn': 4,
+    'Homestay': 2,
+    'Nhà nghỉ': 2,
+    'Hostel': 1,
+    'Nhà nghỉ bình dân': 1,
+    'Căn hộ': 1,
+}
+
+TEMPLATE_REGION_KEYS: set[str] = {'ninh-binh', 'hue', 'hoi-an', 'da-lat'}
 
 REGION_CONFIGS: list[dict[str, Any]] = [
     {
@@ -79,6 +128,44 @@ REGION_CONFIGS: list[dict[str, Any]] = [
         'center': (16.0544, 108.2022),
         'radius_km': 18.0,
         'limit': 50,
+    },
+    {
+        'key': 'ninh-binh',
+        'province': 'Ninh Bình',
+        'country': 'Việt Nam',
+        'pbf_key': 'vietnam',
+        'center': (20.2506, 105.9745),
+        'radius_km': 25.0,
+        'limit': 30,
+    },
+    {
+        'key': 'hue',
+        'province': 'Huế',
+        'aliases': ['Thừa Thiên Huế'],
+        'country': 'Việt Nam',
+        'pbf_key': 'vietnam',
+        'center': (16.4637, 107.5909),
+        'radius_km': 20.0,
+        'limit': 30,
+    },
+    {
+        'key': 'hoi-an',
+        'province': 'Đà Nẵng',
+        'aliases': ['Quảng Nam'],
+        'country': 'Việt Nam',
+        'pbf_key': 'vietnam',
+        'center': (15.8801, 108.3380),
+        'radius_km': 15.0,
+        'limit': 25,
+    },
+    {
+        'key': 'da-lat',
+        'province': 'Lâm Đồng',
+        'country': 'Việt Nam',
+        'pbf_key': 'vietnam',
+        'center': (11.9404, 108.4583),
+        'radius_km': 25.0,
+        'limit': 30,
     },
     {
         'key': 'france',
@@ -112,7 +199,7 @@ def normalize_text(value: str) -> str:
     import unicodedata
     text = unicodedata.normalize('NFD', value.lower())
     text = ''.join(ch for ch in text if unicodedata.category(ch) != 'Mn')
-    return text.replace('đ', 'd').strip()
+    return re.sub(r'\s+', ' ', text.replace('đ', 'd')).strip()
 
 
 def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -156,20 +243,182 @@ def parse_osm_price(tags: dict[str, str], country: str) -> tuple[int | None, int
     return None, None, None
 
 
+def infer_price_unit(category_name: str | None, price: int | float | None) -> str | None:
+    if price is None:
+        return None
+    if category_name in ACCOMMODATION_CATEGORIES:
+        return 'PER_NIGHT'
+    if category_name in PLAY_FOOD_CATEGORIES:
+        return 'PER_PERSON'
+    return None
+
+
+def load_template_stops(manifest_path: Path = TEMPLATE_MANIFEST_FILE) -> list[dict[str, Any]]:
+    if not manifest_path.is_file():
+        return []
+    templates = json.loads(manifest_path.read_text(encoding='utf-8'))
+    stops: list[dict[str, Any]] = []
+    for tpl in templates:
+        for day in tpl.get('days', []):
+            for stop in day.get('stops', []):
+                stops.append({**stop, 'template_id': tpl.get('id'), 'day_no': day.get('day_no')})
+    return stops
+
+
+def load_existing_places(path: Path = FRONTEND_DATA_FILE) -> list[dict[str, Any]]:
+    if not path.is_file():
+        return []
+    raw = json.loads(path.read_text(encoding='utf-8'))
+    if isinstance(raw, list):
+        return raw
+    if isinstance(raw, dict) and isinstance(raw.get('items'), list):
+        return raw['items']
+    return []
+
+
+def matches_template_stop(
+    name_vi: str,
+    name_en: str | None,
+    latitude: float,
+    longitude: float,
+    stop: dict[str, Any],
+    max_km: float = 0.30,
+) -> bool:
+    stop_names = {normalize_text(str(stop.get(k) or '')) for k in ('name_vi', 'name_en') if stop.get(k)}
+    cand_names = {normalize_text(name_vi)}
+    if name_en:
+        cand_names.add(normalize_text(name_en))
+    if not (stop_names & cand_names):
+        return False
+    return haversine_km(latitude, longitude, float(stop['latitude']), float(stop['longitude'])) <= max_km
+
+
+_WEEKDAY_MAP: dict[str, int] = {
+    'su': 0, 'mo': 1, 'tu': 2, 'we': 3, 'th': 4, 'fr': 5, 'sa': 6,
+}
+
+
+def _expand_days(day_expr: str) -> list[int] | None:
+    expr = day_expr.strip().lower()
+    if not expr:
+        return list(range(7))
+    days: list[int] = []
+    for part in expr.split(','):
+        token = part.strip()
+        if '-' in token:
+            bounds = token.split('-', 1)
+            if len(bounds) != 2:
+                return None
+            a = _WEEKDAY_MAP.get(bounds[0].strip())
+            b = _WEEKDAY_MAP.get(bounds[1].strip())
+            if a is None or b is None:
+                return None
+            if a <= b:
+                days.extend(range(a, b + 1))
+            else:
+                days.extend(range(a, 7))
+                days.extend(range(0, b + 1))
+        else:
+            d = _WEEKDAY_MAP.get(token)
+            if d is None:
+                return None
+            days.append(d)
+    return list(dict.fromkeys(days)) if days else None
+
+
+def _normalize_hhmm(hour: int, minute: int, is_close: bool) -> tuple[str, bool] | None:
+    if minute < 0 or minute > 59:
+        return None
+    if hour == 24 and minute == 0:
+        if is_close:
+            return '23:59', True
+        return '00:00', False
+    if 0 <= hour <= 23:
+        return f'{hour:02d}:{minute:02d}', False
+    return None
+
+
 def parse_opening_hours(raw: str | None) -> list[dict[str, Any]]:
     if not raw:
         return []
     text = raw.strip()
+    if not text:
+        return []
     if text == '24/7':
         return [{'weekday': d, 'open': '00:00', 'close': '23:59', 'overnight': False} for d in range(7)]
-    match = re.fullmatch(r'(?:Mo-Su\s+)?([01]?\d|2[0-3]):([0-5]\d)\s*-\s*([01]?\d|2[0-3]):([0-5]\d)', text, re.I)
-    if not match:
+
+    shifts_by_day: dict[int, list[tuple[str, str, bool]]] = {d: [] for d in range(7)}
+    rules = [r.strip() for r in text.split(';') if r.strip()]
+    matched_any = False
+
+    for rule in rules:
+        # Match optional day selector followed by off/closed OR one or more time ranges
+        rule_match = re.fullmatch(
+            r'(?:((?:Mo|Tu|We|Th|Fr|Sa|Su)(?:\s*[-,]\s*(?:Mo|Tu|We|Th|Fr|Sa|Su))*)\s+)?(.+)',
+            rule,
+            re.I,
+        )
+        if not rule_match:
+            continue
+        day_expr = rule_match.group(1) or ''
+        body = rule_match.group(2).strip()
+        target_days = _expand_days(day_expr)
+        if not target_days:
+            continue
+
+        if re.fullmatch(r'(?:off|closed)', body, re.I):
+            for d in target_days:
+                shifts_by_day[d] = []
+            matched_any = True
+            continue
+
+        if re.fullmatch(r'24/7|open', body, re.I):
+            for d in target_days:
+                shifts_by_day[d] = [('00:00', '23:59', False)]
+            matched_any = True
+            continue
+
+        ranges: list[tuple[str, str, bool]] = []
+        valid_body = True
+        for seg in body.split(','):
+            seg_clean = seg.strip()
+            tm = re.fullmatch(r'(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})', seg_clean)
+            if not tm:
+                valid_body = False
+                break
+            oh, om = int(tm.group(1)), int(tm.group(2))
+            ch, cm = int(tm.group(3)), int(tm.group(4))
+            open_norm = _normalize_hhmm(oh, om, is_close=False)
+            close_norm = _normalize_hhmm(ch, cm, is_close=True)
+            if not open_norm or not close_norm:
+                valid_body = False
+                break
+            open_t, _ = open_norm
+            close_t, clamped_24 = close_norm
+            if open_t == close_t:
+                continue
+            overnight = False if clamped_24 else (close_t < open_t)
+            ranges.append((open_t, close_t, overnight))
+        if not valid_body or not ranges:
+            continue
+        for d in target_days:
+            shifts_by_day[d] = list(ranges)
+        matched_any = True
+
+    if not matched_any:
         return []
-    open_t = f'{int(match.group(1)):02d}:{match.group(2)}'
-    close_t = f'{int(match.group(3)):02d}:{match.group(4)}'
-    if open_t == close_t:
-        return []
-    return [{'weekday': d, 'open': open_t, 'close': close_t, 'overnight': close_t <= open_t} for d in range(7)]
+
+    out: list[dict[str, Any]] = []
+    seen_keys: set[tuple[int, str]] = set()
+    for d in range(7):
+        for open_t, close_t, overnight in sorted(shifts_by_day[d]):
+            if (d, open_t) in seen_keys:
+                continue
+            seen_keys.add((d, open_t))
+            out.append({'weekday': d, 'open': open_t, 'close': close_t, 'overnight': overnight})
+            if len(out) >= MAX_OPENING_HOURS_SHIFTS:
+                return out
+    return out
 
 
 def build_address(tags: dict[str, str]) -> str | None:
@@ -195,7 +444,21 @@ def classify_poi(tags: dict[str, str]) -> str | None:
     natural = tags.get('natural', '')
     leisure = tags.get('leisure', '')
     shop = tags.get('shop', '')
+    railway = tags.get('railway', '')
 
+    if tourism == 'hotel':
+        return 'Khách sạn'
+    if tourism == 'hostel':
+        return 'Hostel'
+    if tourism == 'motel':
+        return 'Nhà nghỉ bình dân'
+    if tourism == 'apartment':
+        return 'Căn hộ'
+    if tourism == 'guest_house' or tags.get('accommodation') == 'homestay':
+        hint = normalize_text(
+            f"{tags.get('name:vi', '')} {tags.get('name', '')} {tags.get('description', '')} {tags.get('guest_house', '')} {tags.get('accommodation', '')}"
+        )
+        return 'Homestay' if 'homestay' in hint or 'home stay' in hint else 'Nhà nghỉ'
     if tourism in ('museum', 'gallery'):
         return 'Bảo tàng'
     if amenity == 'cafe':
@@ -204,13 +467,17 @@ def classify_poi(tags: dict[str, str]) -> str | None:
         return 'Ẩm thực'
     if amenity == 'restaurant':
         return 'Nhà hàng'
-    if natural in ('beach', 'bay', 'cape', 'waterfall', 'peak', 'cave_entrance'):
+    if natural in ('beach', 'bay', 'cape', 'waterfall', 'peak', 'cave_entrance', 'water'):
         return 'Danh lam thắng cảnh'
-    if historic in ('monument', 'memorial', 'castle', 'ruins', 'archaeological_site', 'heritage'):
+    if historic in ('monument', 'memorial', 'castle', 'ruins', 'archaeological_site', 'heritage', 'bridge'):
         return 'Danh lam thắng cảnh'
+    if amenity == 'ferry_terminal' or railway == 'station':
+        return 'Điểm tham quan'
     if tourism in ('attraction', 'viewpoint', 'theme_park', 'zoo', 'aquarium'):
         return 'Danh lam thắng cảnh'
-    if leisure in ('nature_reserve', 'park', 'garden') and (tags.get('wikidata') or tags.get('wikipedia')):
+    if leisure == 'garden':
+        return 'Danh lam thắng cảnh'
+    if leisure in ('nature_reserve', 'park') and (tags.get('wikidata') or tags.get('wikipedia')):
         return 'Danh lam thắng cảnh'
     if amenity == 'place_of_worship' and (tags.get('wikidata') or tags.get('tourism') or tags.get('historic')):
         return 'Danh lam thắng cảnh'
@@ -265,11 +532,30 @@ def download_geofabrik(pbf_url: str, dest: Path) -> Path:
     return dest
 
 
-def extract_region_candidates(pbf_path: Path, regions: list[dict[str, Any]]) -> dict[str, list[RawOsmCandidate]]:
-    """Two-pass ultra-fast FileProcessor extraction (Nodes direct + Way centroids via IdFilter)."""
-    safe_path = safe_osmium_path(pbf_path)
-    key_filter = osmium.filter.KeyFilter('amenity', 'tourism', 'historic', 'natural', 'leisure', 'shop')
+def _sample_way_refs(refs: list[int], max_nodes: int = 64) -> list[int]:
+    """Return node refs distributed evenly across the whole way instead of truncating the head."""
+    if len(refs) > 1 and refs[0] == refs[-1]:
+        refs = refs[:-1]
+    if len(refs) <= max_nodes:
+        return refs
+    step = (len(refs) - 1) / (max_nodes - 1)
+    return [refs[round(i * step)] for i in range(max_nodes)]
 
+
+def extract_region_candidates(
+    pbf_path: Path,
+    regions: list[dict[str, Any]],
+    pinned_external_ids: set[str] | None = None,
+    template_stops: list[dict[str, Any]] | None = None,
+) -> dict[str, list[RawOsmCandidate]]:
+    """Two-pass ultra-fast FileProcessor extraction (Nodes direct + Way centroids via IdFilter)."""
+    if osmium is None:
+        raise RuntimeError('osmium package is required for extract_region_candidates')
+    safe_path = safe_osmium_path(pbf_path)
+    key_filter = osmium.filter.KeyFilter('amenity', 'tourism', 'historic', 'natural', 'leisure', 'shop', 'railway')
+
+    pinned_ext = pinned_external_ids or set()
+    tpl_stops = template_stops or []
     node_records: list[tuple[int, dict[str, str], float, float]] = []
     way_records: list[tuple[int, dict[str, str], list[int]]] = []
     needed_node_ids: set[int] = set()
@@ -285,7 +571,7 @@ def extract_region_candidates(pbf_path: Path, regions: list[dict[str, Any]]) -> 
         elif obj.is_way():
             tags = {t.k: t.v for t in obj.tags}
             if classify_poi(tags) and (tags.get('name:vi') or tags.get('name')) and len(obj.nodes) > 0:
-                refs = [n.ref for n in islice(obj.nodes, 12)]
+                refs = _sample_way_refs([n.ref for n in obj.nodes])
                 way_records.append((obj.id, tags, refs))
                 needed_node_ids.update(refs)
 
@@ -304,6 +590,20 @@ def extract_region_candidates(pbf_path: Path, regions: list[dict[str, Any]]) -> 
         pts = [way_node_coords[r] for r in refs if r in way_node_coords]
         if pts:
             all_items.append(('way', wid, tags, sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)))
+
+    def dedup_priority(item: tuple[str, int, dict[str, str], float, float]) -> tuple[int, int]:
+        osm_type, oid, tags, lat, lon = item
+        ext_id = f'osm:{osm_type}:{oid}'
+        if ext_id in pinned_ext:
+            return (0, 0 if osm_type == 'node' else 1)
+        if tpl_stops:
+            name = (tags.get('name:vi') or tags.get('name') or '').strip()
+            name_en = (tags.get('name:en') or '').strip() or None
+            if any(matches_template_stop(name, name_en, lat, lon, stop, max_km=0.30) for stop in tpl_stops):
+                return (1, 0 if osm_type == 'node' else 1)
+        return (2, 0 if osm_type == 'node' else 1)
+
+    all_items.sort(key=dedup_priority)
 
     by_region: dict[str, list[RawOsmCandidate]] = {r['key']: [] for r in regions}
     seen_per_region: dict[str, dict[str, list[tuple[float, float]]]] = {r['key']: {} for r in regions}
@@ -374,8 +674,44 @@ def extract_region_candidates(pbf_path: Path, regions: list[dict[str, Any]]) -> 
     return by_region
 
 
-def select_balanced_region_places(candidates: list[RawOsmCandidate], limit: int = 50) -> list[RawOsmCandidate]:
-    """Select ~50 places balanced across the 5 categories, prioritizing richer verified records."""
+def scale_target_quotas(limit: int) -> dict[str, int]:
+    """Scale TARGET_QUOTAS proportionally to limit / 50 while guaranteeing >= 1 per category when limit >= 5."""
+    if limit <= 0:
+        return {cat: 0 for cat in TARGET_QUOTAS}
+    base_total = sum(TARGET_QUOTAS.values())
+    if limit >= base_total:
+        return dict(TARGET_QUOTAS)
+    min_floor = 1 if limit >= len(TARGET_QUOTAS) else 0
+    scale = limit / base_total
+    scaled = {cat: max(min_floor, round(quota * scale)) for cat, quota in TARGET_QUOTAS.items()}
+    cats_desc = sorted(TARGET_QUOTAS.keys(), key=lambda c: scaled[c], reverse=True)
+    while sum(scaled.values()) > limit:
+        reduced = False
+        for cat in cats_desc:
+            if scaled[cat] > min_floor:
+                scaled[cat] -= 1
+                reduced = True
+                if sum(scaled.values()) <= limit:
+                    break
+        if not reduced:
+            break
+    return scaled
+
+
+def select_balanced_region_places(
+    candidates: list[RawOsmCandidate],
+    limit: int = 50,
+    pinned_external_ids: set[str] | None = None,
+    pinned_place_ids: set[str] | None = None,
+    template_stops: list[dict[str, Any]] | None = None,
+) -> list[RawOsmCandidate]:
+    """Select balanced places per region while additively keeping pinned existing,
+    pinned template stops, and accommodation quotas without dropping them via [:limit]."""
+    pinned_ext = pinned_external_ids or set()
+    pinned_pid = pinned_place_ids or set()
+    tpl_stops = template_stops or []
+    effective_quotas = scale_target_quotas(limit)
+
     def richness_key(c: RawOsmCandidate) -> tuple[int, int, int, int, str]:
         has_media_ref = 0 if (c.wikidata_qid or c.wikipedia_ref or (c.commons_tag and c.commons_tag.startswith('File:'))) else 1
         has_price = 0 if c.price is not None else 1
@@ -384,19 +720,30 @@ def select_balanced_region_places(candidates: list[RawOsmCandidate], limit: int 
         return (has_media_ref, has_price, has_addr, has_hours, c.name_vi)
 
     by_cat: dict[str, list[RawOsmCandidate]] = {cat: [] for cat in TARGET_QUOTAS}
+    by_accom: dict[str, list[RawOsmCandidate]] = {cat: [] for cat in ACCOMMODATION_QUOTAS}
     for c in candidates:
         if c.category_name in by_cat:
             by_cat[c.category_name].append(c)
+        elif c.category_name in by_accom:
+            by_accom[c.category_name].append(c)
     for cat in by_cat:
         by_cat[cat].sort(key=richness_key)
+    for cat in by_accom:
+        by_accom[cat].sort(key=richness_key)
 
     selected: list[RawOsmCandidate] = []
     selected_ids: set[str] = set()
 
-    # Phase 1: fill category quotas (preserving mix of Wikidata-rich + non-Wikidata spots)
-    for cat, quota in TARGET_QUOTAS.items():
+    def add_unique(item: RawOsmCandidate) -> None:
+        if item.external_id not in selected_ids:
+            selected.append(item)
+            selected_ids.add(item.external_id)
+
+    # Phase 1: fill scaled base non-accommodation category quotas up to limit
+    for cat, quota in effective_quotas.items():
+        if quota <= 0:
+            continue
         pool = by_cat[cat]
-        # Keep ~70% from top richness (likely Wikidata/image/price) and ~30% general POIs so missing placeholders exist too
         with_ref = [c for c in pool if c.wikidata_qid or c.wikipedia_ref or (c.commons_tag and c.commons_tag.startswith('File:'))]
         without_ref = [c for c in pool if c not in with_ref]
         target_rich = min(len(with_ref), max(1, round(quota * 0.7)))
@@ -405,22 +752,201 @@ def select_balanced_region_places(candidates: list[RawOsmCandidate], limit: int 
             rest = [c for c in pool if c not in picks]
             picks.extend(rest[:quota - len(picks)])
         for item in picks[:quota]:
-            selected.append(item)
-            selected_ids.add(item.external_id)
+            if len(selected) >= limit:
+                break
+            add_unique(item)
 
-    # Phase 2: top up if any category had fewer than its quota
+    # Phase 2: top up base non-accommodation pool if under limit
     if len(selected) < limit:
         remaining = sorted(
-            [c for c in candidates if c.external_id not in selected_ids],
+            [c for c in candidates if c.category_name in TARGET_QUOTAS and c.external_id not in selected_ids],
             key=richness_key,
         )
         for item in remaining:
             if len(selected) >= limit:
                 break
-            selected.append(item)
-            selected_ids.add(item.external_id)
+            add_unique(item)
 
-    return selected[:limit]
+    # Phase 3 (additive): Accommodation quotas are never truncated by limit
+    for cat, quota in ACCOMMODATION_QUOTAS.items():
+        for item in by_accom[cat][:quota]:
+            add_unique(item)
+
+    # Phase 4 (additive): Pinned existing places (200 baseline)
+    for c in candidates:
+        place_uuid = str(uuid.uuid5(OSM_NAMESPACE, c.external_id))
+        if c.external_id in pinned_ext or place_uuid in pinned_pid:
+            add_unique(c)
+
+    # Phase 5 (additive): Pinned 30 template stops (closest match within 300 m)
+    for stop in tpl_stops:
+        matches = [
+            c for c in candidates
+            if matches_template_stop(c.name_vi, c.name_en, c.latitude, c.longitude, stop, max_km=0.30)
+        ]
+        if matches:
+            matches.sort(key=lambda c: haversine_km(c.latitude, c.longitude, float(stop['latitude']), float(stop['longitude'])))
+            add_unique(matches[0])
+
+    return selected
+
+
+def merge_with_existing_records(
+    new_records: list[dict[str, Any]],
+    existing_records: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Merge newly extracted records with existing pinned records without losing
+    absent places or overwriting non-empty opening_hours with []."""
+    existing_by_pid = {str(r.get('place_id')): r for r in existing_records if r.get('place_id')}
+    existing_by_ext = {str(r.get('external_id')): r for r in existing_records if r.get('external_id')}
+    matched_existing_keys: set[str] = set()
+    merged: list[dict[str, Any]] = []
+    updated_hours_count = 0
+    preserved_hours_count = 0
+
+    for rec in new_records:
+        out = dict(rec)
+        if not out.get('price_unit') and 'suggested_price_unit' not in out:
+            inferred = infer_price_unit(out.get('category_name'), out.get('price'))
+            if inferred is not None:
+                out['suggested_price_unit'] = inferred
+        prev = existing_by_pid.get(str(out.get('place_id'))) or existing_by_ext.get(str(out.get('external_id')))
+        if prev is not None:
+            matched_existing_keys.add(str(prev.get('place_id') or prev.get('external_id')))
+            prev_hours = prev.get('opening_hours') or []
+            new_hours = out.get('opening_hours') or []
+            if prev_hours and not new_hours:
+                out['opening_hours'] = prev_hours
+                preserved_hours_count += 1
+            elif new_hours and new_hours != prev_hours:
+                updated_hours_count += 1
+            prev_img = prev.get('image') if isinstance(prev.get('image'), dict) else {}
+            prev_cld = prev.get('cloudinary_url') or prev_img.get('cloudinary_url')
+            prev_img_url = prev.get('image_url') or prev_img.get('image_url')
+            if prev_cld:
+                if isinstance(out.get('image'), dict):
+                    out['image'] = {**out['image'], 'cloudinary_url': out['image'].get('cloudinary_url') or prev_cld}
+                elif prev_img:
+                    out['image'] = dict(prev_img)
+                else:
+                    out['image'] = {'cloudinary_url': prev_cld}
+                if not out.get('cloudinary_url'):
+                    out['cloudinary_url'] = prev_cld
+                if not out.get('image_url'):
+                    out['image_url'] = prev_cld
+            elif not out.get('image') and prev_img:
+                out['image'] = dict(prev_img)
+            if not out.get('image_url') and prev_img_url:
+                out['image_url'] = prev_img_url
+        merged.append(out)
+
+    retained_missing: list[str] = []
+    for prev in existing_records:
+        key = str(prev.get('place_id') or prev.get('external_id'))
+        if key not in matched_existing_keys:
+            copy = dict(prev)
+            if not copy.get('price_unit') and 'suggested_price_unit' not in copy:
+                inferred = infer_price_unit(copy.get('category_name'), copy.get('price'))
+                if inferred is not None:
+                    copy['suggested_price_unit'] = inferred
+            merged.append(copy)
+            retained_missing.append(str(prev.get('external_id') or prev.get('place_id') or prev.get('name')))
+
+    report = {
+        'total_merged': len(merged),
+        'existing_total': len(existing_records),
+        'existing_retained_missing_from_pbf': len(retained_missing),
+        'retained_missing_ids': retained_missing,
+        'preserved_opening_hours_count': preserved_hours_count,
+        'updated_opening_hours_count': updated_hours_count,
+    }
+    return merged, report
+
+
+def build_import_report(
+    records: list[dict[str, Any]],
+    existing_places: list[dict[str, Any]],
+    template_stops: list[dict[str, Any]],
+) -> dict[str, Any]:
+    existing_by_ext = {str(e.get('external_id')): e for e in existing_places if e.get('external_id')}
+    existing_by_pid = {str(e.get('place_id')): e for e in existing_places if e.get('place_id')}
+    accommodation_counts: dict[str, int] = {}
+    region_counts: dict[str, int] = {}
+    updated_hours_count = 0
+    matched_existing_keys: set[str] = set()
+
+    for rec in records:
+        cat = str(rec.get('category_name') or '')
+        if cat in ACCOMMODATION_CATEGORIES:
+            accommodation_counts[cat] = accommodation_counts.get(cat, 0) + 1
+        prov = str(rec.get('province') or '')
+        if prov:
+            region_counts[prov] = region_counts.get(prov, 0) + 1
+
+        prev = existing_by_ext.get(str(rec.get('external_id'))) or existing_by_pid.get(str(rec.get('place_id')))
+        if prev is None:
+            prev = next(
+                (
+                    ep for ep in existing_places
+                    if normalize_text(str(ep.get('name', ''))) == normalize_text(str(rec.get('name', '')))
+                    and isinstance(ep.get('latitude'), (int, float))
+                    and isinstance(rec.get('latitude'), (int, float))
+                    and isinstance(rec.get('longitude'), (int, float))
+                    and haversine_km(float(rec['latitude']), float(rec['longitude']), float(ep['latitude']), float(ep['longitude'])) < 0.25
+                ),
+                None,
+            )
+        if prev is not None:
+            prev_key = str(
+                prev.get('place_id')
+                or prev.get('external_id')
+                or f"{normalize_text(str(prev.get('name', '')))}:{prev.get('latitude')}:{prev.get('longitude')}"
+            )
+            matched_existing_keys.add(prev_key)
+            prev_hours = prev.get('opening_hours') or []
+            new_hours = rec.get('opening_hours') or []
+            if new_hours and new_hours != prev_hours:
+                updated_hours_count += 1
+
+    matched_existing = min(len(matched_existing_keys), len(existing_places))
+
+    matched_templates = 0
+    missing_templates: list[str] = []
+    for stop in template_stops:
+        hit = any(
+            matches_template_stop(
+                str(r.get('name_vi') or r.get('name') or ''),
+                r.get('name_en'),
+                float(r['latitude']),
+                float(r['longitude']),
+                stop,
+                max_km=0.30,
+            )
+            for r in records
+            if isinstance(r.get('latitude'), (int, float)) and isinstance(r.get('longitude'), (int, float))
+        )
+        if hit:
+            matched_templates += 1
+        else:
+            missing_templates.append(str(stop.get('id') or stop.get('name_vi')))
+
+    return {
+        'dry_run': True,
+        'total_records': len(records),
+        'existing_total': len(existing_places),
+        'existing_retained': matched_existing,
+        'accommodation_counts': accommodation_counts,
+        'accommodation_total': sum(accommodation_counts.values()),
+        'region_counts': region_counts,
+        'template_stops_matched': matched_templates,
+        'template_stops_total': len(template_stops),
+        'template_stops_missing': missing_templates,
+        'updated_opening_hours_count': updated_hours_count,
+        'priced_with_unit_count': sum(1 for r in records if r.get('price') is not None and r.get('price_unit')),
+        'suggested_price_unit_count': sum(
+            1 for r in records if r.get('price') is not None and not r.get('price_unit') and r.get('suggested_price_unit')
+        ),
+    }
 
 
 def resolve_wikipedia_qids(session: requests.Session, refs: list[str]) -> dict[str, str]:
@@ -628,6 +1154,8 @@ def enrich_places(pois: list[RawOsmCandidate], download_images: bool, images_dir
             'price': p.price,
             'price_min': p.price_min,
             'price_max': p.price_max,
+            'price_unit': None,
+            'suggested_price_unit': infer_price_unit(p.category_name, p.price),
             'currency': 'VND',
             'opening_hours': p.opening_hours,
             'wikidata_qid': p.wikidata_qid,
@@ -661,17 +1189,31 @@ def cmd_extract_multi(args: argparse.Namespace) -> int:
     vn_pbf = download_geofabrik(VN_PBF_URL, LOCAL_DIR / 'vietnam-latest.osm.pbf')
     fr_pbf = download_geofabrik(FR_PBF_URL, LOCAL_DIR / 'ile-de-france-latest.osm.pbf')
 
+    existing_file = Path(getattr(args, 'existing_file', '') or FRONTEND_DATA_FILE)
+    frontend_out = Path(getattr(args, 'frontend_output', '') or FRONTEND_DATA_FILE)
+    dry_run = bool(getattr(args, 'dry_run', False))
+    existing_records = load_existing_places(existing_file)
+    pinned_ext = {str(r['external_id']) for r in existing_records if r.get('external_id')}
+    pinned_pid = {str(r['place_id']) for r in existing_records if r.get('place_id')}
+    template_stops = load_template_stops(TEMPLATE_MANIFEST_FILE)
+
     vn_regions = [r for r in REGION_CONFIGS if r['pbf_key'] == 'vietnam']
     fr_regions = [r for r in REGION_CONFIGS if r['pbf_key'] == 'france']
 
-    vn_candidates = extract_region_candidates(vn_pbf, vn_regions)
-    fr_candidates = extract_region_candidates(fr_pbf, fr_regions)
+    vn_candidates = extract_region_candidates(vn_pbf, vn_regions, pinned_external_ids=pinned_ext, template_stops=template_stops)
+    fr_candidates = extract_region_candidates(fr_pbf, fr_regions, pinned_external_ids=pinned_ext, template_stops=template_stops)
     all_by_region = {**vn_candidates, **fr_candidates}
 
     selected_all: list[RawOsmCandidate] = []
     for reg in REGION_CONFIGS:
         pool = all_by_region[reg['key']]
-        picked = select_balanced_region_places(pool, reg['limit'])
+        picked = select_balanced_region_places(
+            pool,
+            limit=reg['limit'],
+            pinned_external_ids=pinned_ext,
+            pinned_place_ids=pinned_pid,
+            template_stops=template_stops,
+        )
         selected_all.extend(picked)
         cat_counts: dict[str, int] = {}
         for item in picked:
@@ -680,13 +1222,33 @@ def cmd_extract_multi(args: argparse.Namespace) -> int:
 
     print(f'Enriching {len(selected_all)} places via Wikidata + Wikimedia Commons ...', flush=True)
     records = enrich_places(selected_all, download_images=not args.skip_image_download, images_dir=LOCAL_DIR / 'images')
+    merged_records, merge_report = merge_with_existing_records(records, existing_records)
 
     out_path = Path(args.output)
-    write_place_bundles(records, out_path, FRONTEND_DATA_FILE)
+    if dry_run:
+        if out_path.resolve() != FRONTEND_DATA_FILE.resolve():
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(json.dumps(merged_records, ensure_ascii=False, indent=2), encoding='utf-8')
+        report = {**build_import_report(merged_records, existing_records, template_stops), 'merge_report': merge_report}
+        report_path = getattr(args, 'report', '')
+        report_json = json.dumps(report, ensure_ascii=False, indent=2)
+        if report_path:
+            Path(report_path).parent.mkdir(parents=True, exist_ok=True)
+            Path(report_path).write_text(report_json, encoding='utf-8')
+        print(report_json, flush=True)
+        return 0
 
-    with_img = sum(1 for r in records if r['image_url'])
-    with_price = sum(1 for r in records if r['price'] is not None)
-    print(f'Done! {len(records)} places saved to {out_path} & {FRONTEND_DATA_FILE} (with image: {with_img}, with explicit price: {with_price})', flush=True)
+    write_place_bundles(merged_records, out_path, frontend_out)
+
+    with_img = sum(1 for r in merged_records if r['image_url'])
+    with_price = sum(1 for r in merged_records if r['price'] is not None)
+    print(
+        f'Done! {len(merged_records)} places saved to {out_path} & {frontend_out} '
+        f'(with image: {with_img}, with explicit price: {with_price}, '
+        f'existing_total: {merge_report["existing_total"]}, '
+        f'retained_missing_from_pbf: {merge_report["existing_retained_missing_from_pbf"]})',
+        flush=True,
+    )
     return 0
 
 
@@ -884,26 +1446,59 @@ def cmd_archive_legacy_demo(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_import(args: argparse.Namespace) -> int:
+def cmd_import(args: argparse.Namespace, session: requests.Session | None = None) -> int:
     input_path = Path(args.input)
     if not input_path.is_file():
         raise SystemExit(f'Input JSON not found: {input_path}. Run "extract-multi" first.')
     records: list[dict[str, Any]] = json.loads(input_path.read_text(encoding='utf-8'))
+    for rec in records:
+        if not rec.get('price_unit') and 'suggested_price_unit' not in rec:
+            inferred = infer_price_unit(rec.get('category_name'), rec.get('price'))
+            if inferred is not None:
+                rec['suggested_price_unit'] = inferred
 
-    session = requests.Session()
+    if getattr(args, 'dry_run', False):
+        existing_file = Path(getattr(args, 'existing_file', '') or FRONTEND_DATA_FILE)
+        existing_places = load_existing_places(existing_file)
+        template_stops = load_template_stops(TEMPLATE_MANIFEST_FILE)
+        report = build_import_report(records, existing_places, template_stops)
+        report_json = json.dumps(report, ensure_ascii=False, indent=2)
+        report_path = getattr(args, 'report', '')
+        if report_path:
+            Path(report_path).parent.mkdir(parents=True, exist_ok=True)
+            Path(report_path).write_text(report_json, encoding='utf-8')
+        print(report_json, flush=True)
+        return 0
+
+    if session is None:
+        session = requests.Session()
     token = admin_login(session, args.gateway, args.admin_email, args.admin_password)
 
-    cats = {}
+    cats: dict[str, str] = {}
+    cats_by_code: dict[str, str] = {}
     for c in read_all(session, args.gateway, 'catalog', '/admin/categories', token):
         cid = c.get('category_id') or c.get('id')
+        if not cid:
+            continue
+        if c.get('code'):
+            cats_by_code[str(c['code']).strip().lower()] = cid
         for cname in (c.get('name'), c.get('name_vi')):
-            if cname and cid:
+            if cname:
                 cats[normalize_text(str(cname))] = cid
-    for cat_name in TARGET_QUOTAS:
+    for cat_name, cat_code in CATEGORY_CODES.items():
+        if cat_code in cats_by_code:
+            cats[normalize_text(cat_name)] = cats_by_code[cat_code]
+            continue
         if normalize_text(cat_name) not in cats:
-            st, created = gw_call(session, args.gateway, 'catalog', '/admin/categories', 'POST', {'name': cat_name, 'active': True}, token=token)
-            if st in (200, 201):
-                cats[normalize_text(cat_name)] = created.get('category_id') or created.get('id')
+            st, created = gw_call(
+                session, args.gateway, 'catalog', '/admin/categories', 'POST',
+                {'name': cat_name, 'code': cat_code, 'active': True}, token=token,
+            )
+            if st in (200, 201) and isinstance(created, dict):
+                cid = created.get('category_id') or created.get('id')
+                if cid:
+                    cats[normalize_text(cat_name)] = cid
+                    cats_by_code[cat_code] = cid
 
     geos = read_all(session, args.gateway, 'catalog', '/admin/geographic-units', token)
     country_by_name = {normalize_text(str(g.get('name', ''))): (g.get('geographic_unit_id') or g.get('id')) for g in geos if g.get('level') == 'COUNTRY'}
@@ -915,7 +1510,7 @@ def cmd_import(args: argparse.Namespace) -> int:
         print(f'Archived legacy demo places before import: {archived_legacy}', flush=True)
     else:
         existing_places = [ep for ep in existing_places if ep.get('status') != 'ARCHIVED']
-    created_count, skipped_count, published_existing, failed_count, media_uploaded, media_approved, media_pending = 0, 0, 0, 0, 0, 0, 0
+    created_count, skipped_count, published_existing, updated_existing, patch_failed_count, failed_count, media_uploaded, media_approved, media_pending = 0, 0, 0, 0, 0, 0, 0, 0, 0
     scanner_unavailable = False
 
     def authed_call(service: str, path: str, method: str = 'GET', body: Any = None, version: int | None = None) -> tuple[int, Any]:
@@ -960,9 +1555,37 @@ def cmd_import(args: argparse.Namespace) -> int:
             None,
         )
         if dup:
+            patch_existing: dict[str, Any] = {}
+            new_hours = rec.get('opening_hours') or []
+            existing_hours = dup.get('opening_hours') or []
+            # Never overwrite non-empty opening_hours with [].
+            if new_hours and new_hours != existing_hours:
+                patch_existing['opening_hours'] = new_hours
+            if rec.get('price_unit') and not dup.get('price_unit'):
+                patch_existing['price_unit'] = rec['price_unit']
+            if rec.get('name_en') and not dup.get('name_en'):
+                patch_existing['name_en'] = rec['name_en']
+            effective_min = dup.get('price_min') if dup.get('price_min') is not None else dup.get('price')
+            if (
+                rec.get('price_max') is not None
+                and dup.get('price_max') is None
+                and (effective_min is None or rec['price_max'] >= effective_min)
+            ):
+                patch_existing['price_max'] = rec['price_max']
+            ver = dup['version']
+            if patch_existing:
+                p_st, patched = authed_call('catalog', f"/admin/places/{dup['place_id']}", 'PATCH', patch_existing, version=ver)
+                if p_st == 200 and isinstance(patched, dict):
+                    dup.update(patched)
+                    ver = patched['version']
+                    updated_existing += 1
+                else:
+                    patch_failed_count += 1
+                    failed_count += 1
+                    print(f'PATCH failed HTTP {p_st} for {dup.get("name", dup.get("place_id"))}: {patched}', flush=True)
             if dup.get('status') != 'PUBLISHED':
                 pub_st, pub_place = authed_call(
-                    'catalog', f"/admin/places/{dup['place_id']}/status", 'PUT', {'status': 'PUBLISHED'}, version=dup['version']
+                    'catalog', f"/admin/places/{dup['place_id']}/status", 'PUT', {'status': 'PUBLISHED'}, version=ver
                 )
                 if pub_st == 200 and isinstance(pub_place, dict):
                     dup.update(pub_place)
@@ -1002,7 +1625,9 @@ def cmd_import(args: argparse.Namespace) -> int:
                     if rev_st == 503:
                         scanner_unavailable = True
 
-        cat_id = cats.get(normalize_text(rec['category_name']))
+        cat_name = rec.get('category_name', '')
+        cat_code = CATEGORY_CODES.get(cat_name)
+        cat_id = (cats_by_code.get(cat_code) if cat_code else None) or cats.get(normalize_text(cat_name))
         place_body: dict[str, Any] = {
             'name': rec['name'],
             'address': rec.get('address') or f"{rec['name']}, {prov_name}, {country_name}",
@@ -1018,6 +1643,12 @@ def cmd_import(args: argparse.Namespace) -> int:
             'opening_hours': rec.get('opening_hours') or [],
             'media_keys': approved_media_keys,
         }
+        if rec.get('price_unit'):
+            place_body['price_unit'] = rec['price_unit']
+        if rec.get('name_en'):
+            place_body['name_en'] = rec['name_en']
+        if rec.get('price_max') is not None and (rec.get('price') is None or rec['price_max'] >= rec['price']):
+            place_body['price_max'] = rec['price_max']
         if rec.get('description'):
             place_body['description'] = rec['description']
 
@@ -1025,16 +1656,6 @@ def cmd_import(args: argparse.Namespace) -> int:
         if st in (200, 201) and isinstance(created_place, dict):
             pid = created_place['place_id']
             ver = created_place['version']
-            patch_fields: dict[str, Any] = {}
-            if rec.get('name_en'):
-                patch_fields['name_en'] = rec['name_en']
-            if rec.get('price_max') is not None:
-                patch_fields['price_max'] = rec.get('price_max')
-            if patch_fields:
-                p_st, patched = authed_call('catalog', f'/admin/places/{pid}', 'PATCH', patch_fields, version=ver)
-                if p_st == 200 and isinstance(patched, dict):
-                    created_place = patched
-                    ver = patched['version']
             pub_st, pub_place = authed_call('catalog', f'/admin/places/{pid}/status', 'PUT', {'status': 'PUBLISHED'}, version=ver)
             if pub_st == 200 and isinstance(pub_place, dict):
                 created_place = pub_place
@@ -1047,6 +1668,7 @@ def cmd_import(args: argparse.Namespace) -> int:
 
     print(
         f'Import complete: created={created_count}, skipped_duplicates={skipped_count}, '
+        f'updated_existing={updated_existing}, patch_failed={patch_failed_count}, '
         f'published_existing={published_existing}, failed={failed_count}, '
         f'media_uploaded={media_uploaded}, media_approved={media_approved}, media_pending_scanner={media_pending}',
         flush=True,
@@ -1105,8 +1727,12 @@ def main() -> int:
     parser.add_argument('--env-file', default=str(ROOT / '.env'), help='Optional dotenv file to load missing env vars from')
     sub = parser.add_subparsers(dest='command', required=True)
 
-    ext = sub.add_parser('extract-multi', help='Extract 50 places each for Ha Noi, HCMC, Da Nang, and France')
+    ext = sub.add_parser('extract-multi', help='Extract balanced POIs across all configured regions')
     ext.add_argument('--output', default=str(LOCAL_DIR / 'places-200.json'))
+    ext.add_argument('--existing-file', default=str(FRONTEND_DATA_FILE), help='Existing baseline JSON to pin and compare against')
+    ext.add_argument('--frontend-output', default=str(FRONTEND_DATA_FILE), help='Output path for frontend osm-places.json bundle')
+    ext.add_argument('--dry-run', action='store_true', help='Write preview output only and skip overwriting frontend osm-places.json')
+    ext.add_argument('--report', default='', help='Optional output path for extract dry-run report JSON')
     ext.add_argument('--skip-image-download', action='store_true')
 
     cld = sub.add_parser('upload-cloudinary', help='Upload extracted 1-to-1 place photos to Cloudinary CDN')
@@ -1124,6 +1750,9 @@ def main() -> int:
     imp.add_argument('--admin-password', default='')
     imp.add_argument('--replace-legacy-demo', action='store_true', help='Archive the 29 legacy seed_demo places before importing')
     imp.add_argument('--skip-media', action='store_true', help='Skip /admin/media upload (use pre-uploaded Cloudinary CDN URLs)')
+    imp.add_argument('--dry-run', action='store_true', help='Emit summary report without sending any HTTP write requests')
+    imp.add_argument('--existing-file', default=str(FRONTEND_DATA_FILE), help='Existing baseline JSON for dry-run comparison')
+    imp.add_argument('--report', default='', help='Optional output path for dry-run JSON report')
 
     arc = sub.add_parser('archive-legacy-demo', help='Archive the 29 legacy seed_demo places via Admin API')
     arc.add_argument('--gateway', default='http://127.0.0.1:58080')

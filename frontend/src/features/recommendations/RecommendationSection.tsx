@@ -10,6 +10,14 @@ import { PlaceDetailPage } from '../places/PlaceDetailPage';
 import { hydratePlaceWithOpenData, hydratePlacesWithOpenData, loadOpenDataPlaces } from '../places/osmCatalog';
 import { cachedFirstPlacesPage, cachedTaxonomy, dedupePlacesById, fetchAllRemainingPlaces } from '../places/catalogCache';
 import { AddToTripModal } from './AddToTripModal';
+import { NEARBY_GROUP_SPECS, type NearbyGroupKey } from './categoryGroups';
+import { NearbyOriginBar, resolveDefaultNearbyOrigin } from './NearbyOriginBar';
+import {
+  NEARBY_GROUP_PREVIEW_LIMIT,
+  rankAllNearbyGroups,
+  sanitizeRankingOriginForServer,
+  type ScoredNearbyPlace,
+} from './nearbyRanking';
 import { RecommendationCard } from './RecommendationCard';
 import { RecommendationFilters } from './RecommendationFilters';
 import {
@@ -29,6 +37,8 @@ import {
   isTestFixture,
   localizedName,
   type ExperienceKey,
+  type OriginLocation,
+  type RankedRecommendation,
   type RecommendationFilterState,
 } from './recommendation-engine';
 
@@ -123,6 +133,8 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
   const [feedbackSent, setFeedbackSent] = useState<Record<string, 'ACCEPT' | 'SKIP'>>({});
 
   const [filters, setFilters] = useState<RecommendationFilterState>(() => readInitialFiltersFromUrl());
+  const [nearbyOrigin, setNearbyOrigin] = useState<OriginLocation>(() => resolveDefaultNearbyOrigin(locale));
+  const [expandedNearbyGroup, setExpandedNearbyGroup] = useState<NearbyGroupKey | null>(null);
   const [budgetBasis, setBudgetBasis] = useState<'PER_PERSON' | 'PER_VISIT' | 'OFFERING'>('PER_PERSON');
   const [currentPage, setCurrentPage] = useState(1);
   const [busy, setBusy] = useState(false);
@@ -304,8 +316,9 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
       if (spaceReliability.trusted && (activeFilters.spaceType === 'INDOOR' || activeFilters.spaceType === 'OUTDOOR')) {
         payload.space_type = activeFilters.spaceType;
       }
-      if (activeFilters.origin && Number.isFinite(activeFilters.origin.latitude) && Number.isFinite(activeFilters.origin.longitude)) {
-        payload.origin = { latitude: activeFilters.origin.latitude, longitude: activeFilters.origin.longitude };
+      const safeOrigin = sanitizeRankingOriginForServer(activeFilters.origin);
+      if (safeOrigin) {
+        payload.origin = safeOrigin;
         if (activeFilters.radiusKm) {
           const km = Number(activeFilters.radiusKm);
           if (Number.isFinite(km) && km > 0) payload.max_distance_km = km;
@@ -320,11 +333,32 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
     [budgetBasis, expandGeoUnitIds, spaceReliability.trusted],
   );
 
+  const isFilteredMode = Boolean(
+    filters.locationQuery.trim() ||
+    filters.geographicUnitId ||
+    filters.destinationId ||
+    filters.categoryId ||
+    filters.experiences.length > 0 ||
+    filters.budgetTier ||
+    filters.minPrice.trim() ||
+    filters.maxPrice.trim() ||
+    filters.visitTime ||
+    filters.companion ||
+    (filters.spaceType && spaceReliability.trusted) ||
+    filters.minRating ||
+    filters.origin ||
+    filters.radiusKm,
+  );
+  const isNearbyDefaultMode = !isFilteredMode;
+
   useEffect(() => syncNonSensitiveFiltersToUrl(filters), [filters]);
   const validBudget = !filters.minPrice || !filters.maxPrice || Number(filters.minPrice) <= Number(filters.maxPrice);
   const ranking = useProgressiveRanking(
-    travel, buildRankingPayload(filters), JSON.stringify([user?.user_id, filters.destinationId || filters.geographicUnitId || filters.locationQuery]),
-    validBudget && sort === 'recommended', !catalogLoading,
+    travel,
+    buildRankingPayload(filters),
+    JSON.stringify([user?.user_id, filters.destinationId || filters.geographicUnitId || filters.locationQuery]),
+    validBudget && sort === 'recommended' && !isNearbyDefaultMode,
+    !catalogLoading,
   );
   const rankingResponse = ranking.response;
   const [lockedOrder, setLockedOrder] = useState<Map<string, number>>();
@@ -333,10 +367,74 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
     setFeedbackSent({});
   }, [filters, budgetBasis, sort, rankingResponse, user?.user_id]);
   const aiItems = useMemo(() => new Map(rankingResponse?.results.map(item => [item.place_id, item])), [rankingResponse]);
+
+  const categoriesById = useMemo(
+    () => new Map(categories.map(c => [String(c.category_id ?? c.id ?? ''), c])),
+    [categories],
+  );
+
+  const toNearbyRecommendation = useCallback(
+    (scored: ScoredNearbyPlace<Resource>): RankedRecommendation => {
+      const place = scored.place;
+      const catIds: string[] = Array.isArray(place.category_ids)
+        ? place.category_ids.map(String)
+        : place.category_id
+          ? [String(place.category_id)]
+          : [];
+      const primaryCat = catIds.map(id => categoriesById.get(id)).find(Boolean);
+      const categoryLabel = primaryCat
+        ? localizedName(primaryCat, locale)
+        : typeof place.category_name === 'string'
+          ? place.category_name
+          : text('Điểm đến', 'Destination');
+      return {
+        place,
+        placeId: scored.placeId,
+        rank: scored.rank,
+        score: scored.score,
+        name: localizedName(place, locale, text('Điểm đến chưa có tên', 'Unnamed destination')),
+        address: typeof place.address === 'string' ? place.address : '',
+        summary: typeof place.description === 'string' ? place.description.trim() : '',
+        categoryLabel,
+        rating: scored.rating,
+        reviewCount: scored.reviewCount,
+        minPrice: scored.minPrice,
+        maxPrice: scored.maxPrice,
+        priceUnit: scored.priceUnit,
+        isBudgetFriendly: scored.isBudgetFriendly,
+        currency: typeof place.currency === 'string' ? place.currency : 'VND',
+        distanceKm: scored.distanceKm,
+        spaceLabel: '',
+        reasons: [],
+      };
+    },
+    [categoriesById, locale, text],
+  );
+
+  const nearbyGroups = useMemo(
+    () =>
+      rankAllNearbyGroups({
+        places: catalogPlaces.filter(p => !isTestFixture(p)),
+        categories,
+        origin: nearbyOrigin,
+      }),
+    [catalogPlaces, categories, nearbyOrigin],
+  );
+
+  const nearbyDisplayedItems = useMemo(() => {
+    if (expandedNearbyGroup) {
+      return nearbyGroups[expandedNearbyGroup].items.map(toNearbyRecommendation);
+    }
+    return NEARBY_GROUP_SPECS.flatMap(spec =>
+      nearbyGroups[spec.key].items.slice(0, NEARBY_GROUP_PREVIEW_LIMIT).map(toNearbyRecommendation),
+    );
+  }, [expandedNearbyGroup, nearbyGroups, toNearbyRecommendation]);
+
   const rankedPlaces = useMemo(() => {
+    const effectiveFilters = filters.origin ? filters : { ...filters, origin: nearbyOrigin };
     const rows = rankAndFilterPlaces({
       places: catalogPlaces, categories, tags, amenities: [], geographicUnits, destinations,
-      filters, budgetBasis, spaceReliability, locale, text,
+      filters: effectiveFilters, budgetBasis, spaceReliability, locale, text,
     });
     if (sort === 'rating') rows.sort((a, b) => (b.rating ?? -1) - (a.rating ?? -1));
     else if (sort === 'price') rows.sort((a, b) => (a.minPrice ?? Infinity) - (b.minPrice ?? Infinity));
@@ -351,7 +449,7 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
       const reasons = locale === 'en' ? explanation?.reasons_en : explanation?.reasons_vi;
       return { ...row, rank: i + 1, reasons: reasons?.length ? reasons.slice(0, 2) : row.reasons };
     });
-  }, [catalogPlaces, categories, tags, geographicUnits, destinations, filters, budgetBasis, spaceReliability, locale, text, sort, aiItems, lockedOrder]);
+  }, [catalogPlaces, categories, tags, geographicUnits, destinations, filters, nearbyOrigin, budgetBasis, spaceReliability, locale, text, sort, aiItems, lockedOrder]);
 
   const lockResults = useCallback(() => {
     ranking.lock();
@@ -437,9 +535,10 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
     [rankingResponse, aiItems, travel],
   );
 
+  const activeMapItems = isNearbyDefaultMode ? nearbyDisplayedItems : rankedPlaces;
   const mapPoints = useMemo<MapPoint[]>(
     () =>
-      rankedPlaces
+      activeMapItems
         .filter(item => validCoordinates(item.place.latitude, item.place.longitude))
         .map(item => ({
           id: item.placeId,
@@ -448,7 +547,7 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
           latitude: Number(item.place.latitude),
           longitude: Number(item.place.longitude),
         })),
-    [rankedPlaces],
+    [activeMapItems],
   );
 
   const scrollToResults = () => {
@@ -667,13 +766,20 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
         locationOptions={locationOptions}
         spaceReliability={spaceReliability}
         showMap={showMap}
-        totalCount={rankedPlaces.length}
+        totalCount={
+          isNearbyDefaultMode
+            ? expandedNearbyGroup
+              ? nearbyGroups[expandedNearbyGroup].totalCount
+              : nearbyGroups.PLAY.totalCount + nearbyGroups.FOOD.totalCount + nearbyGroups.STAY.totalCount
+            : rankedPlaces.length
+        }
         catalogLoading={catalogLoading}
         catalogError={catalogError}
         onToggleMap={() => { lockResults(); setShowMap(prev => !prev); }}
         onChange={setFilters}
         onReset={() => {
           setFilters(INITIAL_FILTERS);
+          setExpandedNearbyGroup(null);
         }}
         onSearchSubmit={scrollToResults}
         externalModalOpen={filterDrawerOpen}
@@ -682,6 +788,15 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
 
       {/* Main Results */}
       <section onPointerDownCapture={lockResults} onKeyDownCapture={lockResults} onWheelCapture={lockResults} onTouchMoveCapture={lockResults} id="rec-results" aria-label={text('Danh sách gợi ý địa điểm', 'Recommended places')} className="flex flex-col gap-4">
+        {isNearbyDefaultMode && (
+          <NearbyOriginBar
+            origin={nearbyOrigin}
+            onChangeOrigin={next => {
+              setNearbyOrigin(next);
+            }}
+          />
+        )}
+
         {activeChips.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
             {activeChips.map(chip => (
@@ -704,6 +819,7 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
               size="sm"
               onClick={() => {
                 setFilters(INITIAL_FILTERS);
+                setExpandedNearbyGroup(null);
               }}
             >
               {text('Xóa tất cả', 'Clear all')}
@@ -711,23 +827,25 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <select aria-label={text('Sắp xếp', 'Sort')} value={sort} className="rounded-xl border bg-transparent px-3 py-2"
-            onChange={event => { setSort(event.target.value); setCurrentPage(1); }}>
-            <option value="recommended">{text('Phù hợp nhất', 'Best match')}</option>
-            <option value="rating">{text('Đánh giá cao nhất', 'Highest rated')}</option>
-            <option value="price">{text('Giá thấp nhất', 'Lowest price')}</option>
-          </select>
-          <div role="status" className="text-sm">
-            {ranking.pending && rankedPlaces.length > 0 ? (
-              <Button variant="outline" size="sm" onClick={() => { ranking.apply(); setCurrentPage(1); scrollToResults(); }}>
-                {text('Xem gợi ý mới', 'Show new recommendations')}
-              </Button>
-            ) : ranking.loading && rankedPlaces.length > 0 ? text('Đang tối ưu gợi ý…', 'Refining suggestions…') : null}
+        {!isNearbyDefaultMode && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <select aria-label={text('Sắp xếp', 'Sort')} value={sort} className="rounded-xl border border-[var(--color-border-control)] bg-transparent px-3 py-2"
+              onChange={event => { setSort(event.target.value); setCurrentPage(1); }}>
+              <option value="recommended">{text('Phù hợp nhất', 'Best match')}</option>
+              <option value="rating">{text('Đánh giá cao nhất', 'Highest rated')}</option>
+              <option value="price">{text('Giá thấp nhất', 'Lowest price')}</option>
+            </select>
+            <div role="status" className="text-sm">
+              {ranking.pending && rankedPlaces.length > 0 ? (
+                <Button variant="outline" size="sm" onClick={() => { ranking.apply(); setCurrentPage(1); scrollToResults(); }}>
+                  {text('Xem gợi ý mới', 'Show new recommendations')}
+                </Button>
+              ) : ranking.loading && rankedPlaces.length > 0 ? text('Đang tối ưu gợi ý…', 'Refining suggestions…') : null}
+            </div>
           </div>
-        </div>
+        )}
         {catalogError && <ErrorState message={catalogError} onRetry={() => void loadMetadata()} />}
-        {catalogError && !rankedPlaces.length ? null : catalogLoading || ranking.waiting || (collecting && !rankedPlaces.length) ? (
+        {catalogError && !activeMapItems.length ? null : catalogLoading || (!isNearbyDefaultMode && ranking.waiting) || (collecting && !activeMapItems.length) ? (
           <div
             aria-busy="true"
             aria-label={text('Đang tải danh sách gợi ý', 'Loading recommendations')}
@@ -737,26 +855,14 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
               <Skeleton key={idx} className="h-[380px] w-full rounded-[20px]" />
             ))}
           </div>
-        ) : rankedPlaces.length === 0 ? (
-          <EmptyState
-            title={text('Không có địa điểm phù hợp bộ lọc bắt buộc hiện tại', 'No destinations match the current hard filters')}
-            description={text(
-              'Hệ thống không tự động nới lỏng điều kiện bắt buộc. Hãy thử mở rộng phạm vi địa bàn, bán kính khoảng cách hoặc ngân sách tối đa.',
-              'Hard constraints are never silently relaxed. Try broadening the destination scope, distance radius, or maximum budget.',
-            )}
-            action={
-              <Button variant="primary" onClick={() => setFilters(INITIAL_FILTERS)}>
-                {text('Xóa bộ lọc để xem lại', 'Reset filters')}
-              </Button>
-            }
-          />
         ) : showMap ? (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-[420px_minmax(0,1fr)] lg:items-start">
             <div className="flex flex-col gap-3">
-              {rankedPlaces.map(item => (
+              {activeMapItems.map(item => (
                 <div
                   key={item.placeId}
                   data-place-id={item.placeId}
+                  data-distance-km={item.distanceKm !== null ? item.distanceKm.toFixed(2) : undefined}
                   ref={node => registerCardRef(item.placeId, node)}
                 >
                   <RecommendationCard
@@ -769,7 +875,7 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
                     onSelect={place => void handleSelectPlace(place)}
                     onToggleFavorite={id => void handleToggleFavorite(id)}
                     onAddToTrip={place => handleOpenAddToTrip(place)}
-                    onFeedback={aiItems.has(item.placeId) ? handleCardFeedback : undefined}
+                    onFeedback={!isNearbyDefaultMode && aiItems.has(item.placeId) ? handleCardFeedback : undefined}
                     onHover={id => setHighlightedPlaceId(id ?? '')}
                   />
                 </div>
@@ -798,7 +904,7 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
                     className="h-full rounded-none border-0"
                     onSelect={id => {
                       setHighlightedPlaceId(id);
-                      const found = rankedPlaces.find(r => r.placeId === id);
+                      const found = activeMapItems.find(r => r.placeId === id);
                       if (found) void handleSelectPlace(found.place);
                     }}
                   />
@@ -806,6 +912,166 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
               </Card>
             </aside>
           </div>
+        ) : isNearbyDefaultMode ? (
+          expandedNearbyGroup ? (
+            (() => {
+              const group = nearbyGroups[expandedNearbyGroup];
+              const groupTitle = locale === 'en' ? group.spec.labelEn : group.spec.labelVi;
+              const expandedItems = group.items.map(toNearbyRecommendation);
+              return (
+                <div data-testid="nearby-expanded-group" data-nearby-group={group.groupKey} className="flex flex-col gap-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        icon="arrowLeft"
+                        onClick={() => setExpandedNearbyGroup(null)}
+                      >
+                        {text('Quay lại 3 nhóm', 'Back to 3 groups')}
+                      </Button>
+                      <h2 className="m-0 text-[22px] leading-[30px] font-bold text-[var(--color-heading)]">
+                        {groupTitle}
+                      </h2>
+                      <span data-testid="nearby-active-radius" data-radius-km={group.radiusKmUsed}>
+                        <Badge variant="info" className="tabular-nums">
+                          {text(`Bán kính ${group.radiusKmUsed} km`, `Within ${group.radiusKmUsed} km`)}
+                        </Badge>
+                      </span>
+                      <span className="text-[14px] text-[var(--color-text-secondary)]">
+                        {text(`${group.totalCount} địa điểm`, `${group.totalCount} places`)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {expandedItems.length === 0 ? (
+                    <EmptyState
+                      title={text(`Chưa có địa điểm ${groupTitle} trong bán kính 50 km`, `No ${groupTitle} places within 50 km`)}
+                      description={text(
+                        'Hãy thử đổi sang tâm thành phố khác hoặc chọn vị trí của bạn.',
+                        'Try changing the city center or using your current location.',
+                      )}
+                    />
+                  ) : (
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 lg:gap-6">
+                      {expandedItems.map(item => (
+                        <div
+                          key={item.placeId}
+                          data-place-id={item.placeId}
+                          data-nearby-group={group.groupKey}
+                          data-distance-km={item.distanceKm !== null ? item.distanceKm.toFixed(2) : undefined}
+                        >
+                          <RecommendationCard
+                            item={item}
+                            variant="catalog"
+                            isFavorite={favoriteIds.has(item.placeId)}
+                            isHighlighted={highlightedPlaceId === item.placeId}
+                            busy={isBusy}
+                            onSelect={place => void handleSelectPlace(place)}
+                            onToggleFavorite={id => void handleToggleFavorite(id)}
+                            onAddToTrip={place => handleOpenAddToTrip(place)}
+                            onHover={id => setHighlightedPlaceId(id ?? '')}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()
+          ) : (
+            <div data-testid="nearby-three-groups" className="flex flex-col gap-8">
+              {NEARBY_GROUP_SPECS.map(spec => {
+                const group = nearbyGroups[spec.key];
+                const groupTitle = locale === 'en' ? spec.labelEn : spec.labelVi;
+                const previewItems = group.items.slice(0, NEARBY_GROUP_PREVIEW_LIMIT).map(toNearbyRecommendation);
+                return (
+                  <section
+                    key={spec.key}
+                    data-testid={`nearby-group-${spec.key}`}
+                    data-nearby-group={spec.key}
+                    data-radius-km={group.radiusKmUsed}
+                    aria-label={groupTitle}
+                    className="flex flex-col gap-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <h2 className="m-0 text-[22px] leading-[30px] font-bold text-[var(--color-heading)]">
+                          {groupTitle}
+                        </h2>
+                        <Badge variant="info" className="tabular-nums">
+                          {text(`Bán kính ${group.radiusKmUsed} km`, `Within ${group.radiusKmUsed} km`)}
+                        </Badge>
+                        <span className="text-[13px] text-[var(--color-text-secondary)] tabular-nums">
+                          {text(`${group.totalCount} địa điểm`, `${group.totalCount} places`)}
+                        </span>
+                      </div>
+                      {group.totalCount > 0 && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          data-nearby-expand={spec.key}
+                          onClick={() => {
+                            setExpandedNearbyGroup(spec.key);
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          }}
+                        >
+                          {text('Xem tất cả', 'View all')}
+                        </Button>
+                      )}
+                    </div>
+
+                    {previewItems.length === 0 ? (
+                      <Card kind="subpanel" className="text-[14px] text-[var(--color-text-secondary)]">
+                        {text(
+                          `Chưa có địa điểm ${groupTitle} phù hợp trong bán kính 50 km từ ${nearbyOrigin.label}.`,
+                          `No matching ${groupTitle} places within 50 km of ${nearbyOrigin.label}.`,
+                        )}
+                      </Card>
+                    ) : (
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 lg:gap-6">
+                        {previewItems.map(item => (
+                          <div
+                            key={item.placeId}
+                            data-place-id={item.placeId}
+                            data-nearby-group={spec.key}
+                            data-distance-km={item.distanceKm !== null ? item.distanceKm.toFixed(2) : undefined}
+                          >
+                            <RecommendationCard
+                              item={item}
+                              variant="catalog"
+                              isFavorite={favoriteIds.has(item.placeId)}
+                              isHighlighted={highlightedPlaceId === item.placeId}
+                              busy={isBusy}
+                              onSelect={place => void handleSelectPlace(place)}
+                              onToggleFavorite={id => void handleToggleFavorite(id)}
+                              onAddToTrip={place => handleOpenAddToTrip(place)}
+                              onHover={id => setHighlightedPlaceId(id ?? '')}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
+          )
+        ) : rankedPlaces.length === 0 ? (
+          <EmptyState
+            title={text('Không có địa điểm phù hợp bộ lọc bắt buộc hiện tại', 'No destinations match the current hard filters')}
+            description={text(
+              'Hệ thống không tự động nới lỏng điều kiện bắt buộc. Hãy thử mở rộng phạm vi địa bàn, bán kính khoảng cách hoặc ngân sách tối đa.',
+              'Hard constraints are never silently relaxed. Try broadening the destination scope, distance radius, or maximum budget.',
+            )}
+            action={
+              <Button variant="primary" onClick={() => { setFilters(INITIAL_FILTERS); setExpandedNearbyGroup(null); }}>
+                {text('Xóa bộ lọc để xem lại', 'Reset filters')}
+              </Button>
+            }
+          />
         ) : (
           <>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 lg:gap-6">

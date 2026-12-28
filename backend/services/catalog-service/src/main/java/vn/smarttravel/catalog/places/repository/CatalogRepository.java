@@ -176,12 +176,19 @@ public class CatalogRepository {
         input=aliases(input);
         UUID id=input.containsKey("place_id")?uuid(input.get("place_id")):UUID.randomUUID();
         input.putIfAbsent("address",Objects.toString(input.get("name_vi"),""));validate(input);
-        db.update("INSERT INTO catalog.places(place_id,geographic_unit_id,name_vi,address,description,location,price_min,price_max,currency,created_by,search_document) VALUES(?,?,?,?,?,ST_SetSRID(ST_MakePoint(?,?),4326)::geography,?,?,?,?,catalog.place_search_document(?,?))",id,uuid(input.get("geographic_unit_id")),input.get("name_vi"),input.get("address"),input.get("description"),input.get("lon"),input.get("lat"),input.get("price_min"),input.get("price_max"),input.getOrDefault("currency","VND"),actor,input.get("name_vi"),input.get("address"));
+        db.update("INSERT INTO catalog.places(place_id,geographic_unit_id,name_vi,name_en,address,description,location,price_min,price_max,price_unit,currency,created_by,search_document) VALUES(?,?,?,?,?,?,ST_SetSRID(ST_MakePoint(?,?),4326)::geography,?,?,?,?,?,catalog.place_search_document(?,?))",id,uuid(input.get("geographic_unit_id")),input.get("name_vi"),input.get("name_en"),input.get("address"),input.get("description"),input.get("lon"),input.get("lat"),input.get("price_min"),input.get("price_max"),input.get("price_unit"),input.getOrDefault("currency","VND"),actor,input.get("name_vi"),input.get("address"));
         if(actor!=null){var precedence=new LinkedHashMap<String,Integer>();for(String field:input.keySet())precedence.put(field,4);db.update("UPDATE catalog.places SET field_precedence=?::jsonb WHERE place_id=?",encode(precedence),id);}related(id,input);snapshot(id,actor,"CREATE"); return place(id,false);
+    }
+    private static final Set<String> VALID_PRICE_UNITS = Set.of("PER_PERSON", "PER_NIGHT", "PER_VISIT", "PER_ITEM");
+    private void validatePriceUnit(Map<String,Object> input) {
+        if (input.containsKey("price_unit") && input.get("price_unit") != null && !VALID_PRICE_UNITS.contains(input.get("price_unit").toString())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid price_unit");
+        }
     }
     private void validate(Map<String,Object> input) {
         for(String field:List.of("name_vi","address","geographic_unit_id","lat","lon")) if(input.get(field)==null||input.get(field).toString().isBlank()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Missing "+field);
         if(!Double.isFinite(Double.parseDouble(input.get("lat").toString()))||!Double.isFinite(Double.parseDouble(input.get("lon").toString()))||Math.abs(Double.parseDouble(input.get("lat").toString()))>90||Math.abs(Double.parseDouble(input.get("lon").toString()))>180) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid coordinates");
+        validatePriceUnit(input);
     }
     @Transactional
     public Map<String,Object> update(UUID id,long version,Map<String,Object> input,UUID actor) {vn.smarttravel.catalog.infrastructure.persistence.repository.UserMutationFence.acquire(db,actor);
@@ -193,8 +200,9 @@ public class CatalogRepository {
         var rows=db.queryForList("SELECT version FROM catalog.places WHERE place_id=? FOR UPDATE",id);
         if(rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Place unavailable");
         if(((Number)rows.getFirst().get("version")).longValue()!=version) throw new ResponseStatusException(HttpStatus.CONFLICT,"Version conflict");
-        var allowed=Set.of("name_vi","name_en","description","address","price_min","price_max","currency","status","category_ids","tag_ids","amenity_ids","opening_hours","opening_exceptions","lat","lon","geographic_unit_id","media_keys","destination_ids");
+        var allowed=Set.of("name_vi","name_en","description","address","price_min","price_max","price_unit","currency","status","category_ids","tag_ids","amenity_ids","opening_hours","opening_exceptions","lat","lon","geographic_unit_id","media_keys","destination_ids");
         if(input.isEmpty()||!allowed.containsAll(input.keySet())) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Unsupported place fields");
+        validatePriceUnit(input);
         String precedence=db.queryForObject("SELECT field_precedence::text FROM catalog.places WHERE place_id=?",String.class,id);Map<String,Integer> ranks;try{@SuppressWarnings("unchecked") Map<String,Integer> stored=json.readValue(precedence,Map.class);ranks=stored;}catch(Exception error){throw new IllegalStateException(error);}
         var currentProtected=place(id,false);
         for(var field:input.entrySet())if(ranks.getOrDefault(field.getKey(),0)>priority&&!Objects.equals(json.valueToTree(field.getValue()),json.valueToTree(currentProtected.get(field.getKey()))))throw new ResponseStatusException(HttpStatus.CONFLICT,"PROTECTED_FIELD_CONFLICT");

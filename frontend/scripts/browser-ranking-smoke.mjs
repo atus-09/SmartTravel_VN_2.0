@@ -21,12 +21,26 @@ const pageErrors = [];
 page.on('pageerror', error => pageErrors.push(error.message));
 
 try {
-  // 1. Default Vite run (no VITE_AI_ENABLED override) must invoke real /recommendations/rank and never show deferred state
+  // 1. Default unfiltered /goi-y must show 3 Nearby groups with 0 AI calls
+  const unexpectedAi = [];
+  const onReq = req => {
+    if (new URL(req.url()).pathname.includes('/api/intelligence/')) unexpectedAi.push(req.url());
+  };
+  page.on('request', onReq);
+  await page.goto(`${baseUrl}/goi-y`, { waitUntil: 'domcontentloaded' });
+  await page.locator('#rec-hero-heading').waitFor({ state: 'visible' });
+  await page.getByTestId('nearby-three-groups').waitFor({ state: 'visible', timeout: 20000 });
+  await page.waitForTimeout(400);
+  assert.equal(unexpectedAi.length, 0, `Expected 0 AI calls on default /goi-y, got ${unexpectedAi.join(', ')}`);
+  page.off('request', onReq);
+  console.log('PASS Nearby default /goi-y: 3 groups rendered with 0 AI calls');
+
+  // 2. Filtered /goi-y (default Vite run) must invoke real /recommendations/rank and never show deferred state
   const rankPromise = page.waitForResponse(
     res => new URL(res.url()).pathname.endsWith('/api/intelligence/api/v1/recommendations/rank'),
     { timeout: 20000 },
   );
-  await page.goto(`${baseUrl}/goi-y`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${baseUrl}/goi-y?visit_time=MORNING`, { waitUntil: 'domcontentloaded' });
   await page.locator('#rec-hero-heading').waitFor({ state: 'visible' });
   const rankRes = await rankPromise;
   const rankBody = await rankRes.json();
@@ -34,7 +48,7 @@ try {
   assert.ok(rankBody?.recommendation_request_id, 'Ranking response must include recommendation_request_id');
   assert.ok(rankBody?.ranking_config_version, 'Ranking response must include ranking_config_version');
   assert.equal(await page.getByText('Dịch vụ gợi ý đang tạm tắt', { exact: true }).count(), 0);
-  console.log(`PASS AI smoke /goi-y: status=200, config=${rankBody.ranking_config_version}, returned=${rankBody.total_returned}`);
+  console.log(`PASS AI smoke /goi-y?visit_time=MORNING: status=200, config=${rankBody.ranking_config_version}, returned=${rankBody.total_returned}`);
 
   // 2. Admin /quan-tri mounts AdminRankingDashboard by default
   await page.goto(`${baseUrl}/tai-khoan`, { waitUntil: 'domcontentloaded' });
