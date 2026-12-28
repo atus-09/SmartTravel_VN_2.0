@@ -35,7 +35,7 @@ public class CatalogRepository {
         }, new org.springframework.jdbc.core.ColumnMapRowMapper());
     }
     private static void normalizePlaceRow(Map<String,Object> row) {
-        row.remove("location"); row.remove("search_document"); row.remove("created_by"); row.remove("field_precedence");
+        row.remove("location"); row.remove("search_document"); row.remove("created_by"); row.remove("field_precedence"); row.remove("own_pricing");
         row.put("name", row.get("name_vi")); row.put("latitude", row.get("lat")); row.put("longitude", row.get("lon"));
         row.put("source_version", row.get("version")); row.put("price", row.get("price_min"));
     }
@@ -346,7 +346,7 @@ public class CatalogRepository {
     }
     @Transactional
     public Map<String,Object> update(UUID id,long version,Map<String,Object> input,UUID actor) {vn.smarttravel.catalog.infrastructure.persistence.repository.UserMutationFence.acquire(db,actor);
-        return updateAtPriority(id,version,input,actor,4);
+        return updateAtPriority(id,version,input,actor,ADMIN_PRIORITY);
     }
     @Transactional
     public Map<String,Object> updateAtPriority(UUID id,long version,Map<String,Object> input,UUID actor,int priority) {vn.smarttravel.catalog.infrastructure.persistence.repository.UserMutationFence.acquire(db,actor);
@@ -358,9 +358,16 @@ public class CatalogRepository {
         if(input.isEmpty()||!allowed.containsAll(input.keySet())) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Unsupported place fields");
         validatePriceUnit(input);
         String precedence=db.queryForObject("SELECT field_precedence::text FROM catalog.places WHERE place_id=?",String.class,id);Map<String,Integer> ranks;try{@SuppressWarnings("unchecked") Map<String,Integer> stored=json.readValue(precedence,Map.class);ranks=stored;}catch(Exception error){throw new IllegalStateException(error);}
+        // While a primary offering is shown, an edit targets the place's own price, not the copied one.
+        boolean ownPricingRestored = false;
+        if (!Collections.disjoint(input.keySet(), PRICING_FIELDS)) {
+            if (hasOwnPricing(id) && matchesCurrentPricing(input, place(id, false))) input.keySet().removeAll(PRICING_FIELDS);
+            else ownPricingRestored = restoreOwnPricing(id);
+        }
         var currentProtected=place(id,false);
+        if (priority < ADMIN_PRIORITY) resetUnverifiedPricing(input, currentProtected);
         for(var field:input.entrySet())if(ranks.getOrDefault(field.getKey(),0)>priority&&!Objects.equals(json.valueToTree(field.getValue()),json.valueToTree(currentProtected.get(field.getKey()))))throw new ResponseStatusException(HttpStatus.CONFLICT,"PROTECTED_FIELD_CONFLICT");
-        input.entrySet().removeIf(field->ranks.getOrDefault(field.getKey(),0)>priority);if(input.isEmpty())return currentProtected;for(String field:input.keySet())ranks.put(field,priority);
+        input.entrySet().removeIf(field->ranks.getOrDefault(field.getKey(),0)>priority);if(input.isEmpty()){if(ownPricingRestored)applyPrimaryPricing(id,primaryOffering(id));return place(id,false);}for(String field:input.keySet())ranks.put(field,priority);
         boolean pricingChanged = !Collections.disjoint(input.keySet(), PRICING_FIELDS);
         if (pricingChanged) {
             java.math.BigDecimal mergedMin = input.containsKey("price_min") ? parsePriceAmount(input.get("price_min")) : parsePriceAmount(currentProtected.get("price_min"));
@@ -392,23 +399,79 @@ public class CatalogRepository {
         db.update("UPDATE catalog.places SET "+String.join(",",assignments)+" WHERE place_id=?",args.toArray());
         if(input.containsKey("name_vi")||input.containsKey("address")) db.update("UPDATE catalog.places SET search_document=catalog.place_search_document(name_vi,address) WHERE place_id=?",id);
         db.update("UPDATE catalog.places SET field_precedence=?::jsonb WHERE place_id=?",encode(ranks),id);
+        if (ownPricingRestored) applyPrimaryPricing(id, primaryOffering(id));
         related(id,input);snapshot(id,actor,"UPDATE");if(input.containsKey("status")) emit("catalog.place.visibility-changed.v1",id,version+1,Map.of("place_id",id,"status",input.get("status"),"version",version+1));
         if (pricingChanged) emitPlacePricingChanged(id);
         return place(id,false);
     }
     public Map<String,Object> aliases(Map<String,Object> input){var result=new LinkedHashMap<>(input);if(result.containsKey("price")){Object priceVal=result.remove("price");result.putIfAbsent("price_min",priceVal);}for(var pair:Map.of("name","name_vi","latitude","lat","longitude","lon").entrySet())if(result.containsKey(pair.getKey())){result.put(pair.getValue(),result.remove(pair.getKey()));}for(String field:List.of("price_min","price_max"))if(result.get(field) instanceof String value&&!value.isBlank())result.put(field,new java.math.BigDecimal(value));return result;}
+    private static final int ADMIN_PRIORITY = 4;
+    /**
+     * Shows the primary offering's price on the place, or the place's own price again once there is none (P3-3).
+     * Pass null when the caller did not touch the primary offering.
+     */
     @Transactional
     public void syncPrimaryOfferingPricing(UUID placeId, Map<String,Object> primaryOffering) {
-        if (primaryOffering != null && Boolean.TRUE.equals(primaryOffering.get("is_primary"))) {
-            db.update("UPDATE catalog.places SET price_min=?, price_max=?, price_unit=?, price_status=?, price_source_url=?, price_source_note=?, price_verified_at=?, pricing_version=pricing_version+1, updated_at=now() WHERE place_id=?",
-                    primaryOffering.get("price_min"), primaryOffering.get("price_max"), primaryOffering.get("price_unit"),
-                    Objects.toString(primaryOffering.get("price_status"), "UNKNOWN"),
-                    primaryOffering.get("price_source_url"), primaryOffering.get("price_source_note"),
-                    primaryOffering.get("price_verified_at"), placeId);
-        } else {
-            db.update("UPDATE catalog.places SET pricing_version=pricing_version+1, updated_at=now() WHERE place_id=?", placeId);
-        }
+        restoreOwnPricing(placeId);
+        applyPrimaryPricing(placeId, primaryOffering != null ? primaryOffering : primaryOffering(placeId));
+        db.update("UPDATE catalog.places SET pricing_version=pricing_version+1, updated_at=now() WHERE place_id=?", placeId);
         emitPlacePricingChanged(placeId);
+    }
+    private Map<String,Object> primaryOffering(UUID placeId) {
+        var rows = db.queryForList("SELECT price_min, price_max, price_unit, price_status, price_source_url, price_source_note, price_verified_at FROM catalog.offerings WHERE place_id=? AND is_primary AND status='PUBLISHED' AND item_type<>'EVENT'", placeId);
+        return rows.isEmpty() ? null : rows.getFirst();
+    }
+    private void applyPrimaryPricing(UUID placeId, Map<String,Object> primary) {
+        if (primary == null) return;
+        db.update("UPDATE catalog.places SET own_pricing=jsonb_build_object('price_min',price_min,'price_max',price_max,'price_unit',price_unit,'price_status',price_status,'price_source_url',price_source_url,'price_source_note',price_source_note,'price_verified_at',price_verified_at), price_min=?, price_max=?, price_unit=?, price_status=?, price_source_url=?, price_source_note=?, price_verified_at=? WHERE place_id=?",
+                primary.get("price_min"), primary.get("price_max"), primary.get("price_unit"),
+                Objects.toString(primary.get("price_status"), "UNKNOWN"),
+                primary.get("price_source_url"), primary.get("price_source_note"),
+                primary.get("price_verified_at"), placeId);
+    }
+    private boolean hasOwnPricing(UUID placeId) {
+        return Boolean.TRUE.equals(db.queryForObject("SELECT own_pricing IS NOT NULL FROM catalog.places WHERE place_id=?", Boolean.class, placeId));
+    }
+    private boolean restoreOwnPricing(UUID placeId) {
+        return db.update("UPDATE catalog.places SET price_min=(own_pricing->>'price_min')::numeric, price_max=(own_pricing->>'price_max')::numeric, price_unit=own_pricing->>'price_unit', price_status=own_pricing->>'price_status', price_source_url=own_pricing->>'price_source_url', price_source_note=own_pricing->>'price_source_note', price_verified_at=(own_pricing->>'price_verified_at')::timestamptz, own_pricing=NULL WHERE place_id=? AND own_pricing IS NOT NULL", placeId) > 0;
+    }
+    /** True when a form merely sends back the price it displayed. */
+    private static boolean matchesCurrentPricing(Map<String,Object> input, Map<String,Object> current) {
+        for (String field : PRICING_FIELDS) {
+            if (!input.containsKey(field)) continue;
+            Object sent = input.get(field), shown = current.get(field);
+            boolean same = switch (field) {
+                case "price_min", "price_max" -> sameAmount(parsePriceAmount(sent), parsePriceAmount(shown));
+                case "price_verified_at" -> Objects.equals(parseVerifiedAt(sent), parseVerifiedAt(shown));
+                default -> Objects.equals(normalizeNullableText(sent), normalizeNullableText(shown));
+            };
+            if (!same) return false;
+        }
+        return true;
+    }
+    private static boolean sameAmount(java.math.BigDecimal a, java.math.BigDecimal b) {
+        return a == null || b == null ? a == b : a.compareTo(b) == 0;
+    }
+    /**
+     * A new amount from a contribution, import or business request has no checked source, so it must not inherit
+     * the verification of the amount it replaces (P3-4). Admin-verified prices stay guarded by field_precedence.
+     */
+    private static void resetUnverifiedPricing(Map<String,Object> input, Map<String,Object> current) {
+        if (input.containsKey("price_status")) return;
+        boolean minChanged = input.containsKey("price_min") && !sameAmount(parsePriceAmount(input.get("price_min")), parsePriceAmount(current.get("price_min")));
+        boolean maxChanged = input.containsKey("price_max") && !sameAmount(parsePriceAmount(input.get("price_max")), parsePriceAmount(current.get("price_max")));
+        if (!minChanged && !maxChanged) return;
+        if ("UNKNOWN".equals(current.get("price_status"))) {
+            // Nothing verified to protect; only drop a leftover maximum the new minimum has outgrown.
+            var min = parsePriceAmount(input.get("price_min"));
+            var max = parsePriceAmount(current.get("price_max"));
+            if (min != null && max != null && !input.containsKey("price_max") && min.compareTo(max) > 0) input.put("price_max", null);
+            return;
+        }
+        for (String field : List.of("price_min", "price_max", "price_unit", "price_source_url", "price_source_note", "price_verified_at")) {
+            if (current.get(field) != null) input.putIfAbsent(field, null);
+        }
+        input.put("price_status", "UNKNOWN");
     }
     public void emitPlacePricingChanged(UUID placeId) {
         var placeRows = db.queryForList("SELECT place_id, pricing_version, currency, price_min, price_max, price_unit, price_status, price_source_url, price_verified_at FROM catalog.places WHERE place_id=?", placeId);
