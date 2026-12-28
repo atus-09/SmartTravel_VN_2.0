@@ -70,5 +70,24 @@ class BrokerDatabaseTests {
   assertThat(db.queryForObject("SELECT count(*) FROM trip.destination_status",Long.class)).isPositive();
   assertThat(admin.getQueueInfo("trip.dlq").getMessageCount()).isZero();
  }
+ @Test void festivalChangedEventReachesDomainConsumerAndSupportsDlqReplay()throws Exception{
+  var envelope=event("catalog.festival.changed.v1");
+  @SuppressWarnings("unchecked") var payload=(Map<String,Object>)envelope.get("payload");
+  envelope.put("aggregate_id",payload.get("festival_id"));
+  publish("trip.inbound","catalog.festival.changed.v1",envelope);
+  await(()->db.queryForObject("SELECT count(*) FROM trip.inbox_events",Long.class)==1);
+  assertThat(admin.getQueueInfo("trip.dlq").getMessageCount()).isZero();
+
+  var replayEnv=event("catalog.festival.changed.v1");
+  @SuppressWarnings("unchecked") var replayPayload=(Map<String,Object>)replayEnv.get("payload");
+  replayEnv.put("aggregate_id",replayPayload.get("festival_id"));
+  var props=new MessageProperties();
+  props.setHeaders(Map.of("x-death",List.of(Map.of("routing-keys",List.of("catalog.festival.changed.v1")))));
+  fixture.send("trip.deadletters","rejected",new Message(JSON.writeValueAsBytes(replayEnv),props));
+  await(()->admin.getQueueInfo("trip.dlq").getMessageCount()==1);
+  assertThat(new DeadLetterReplay(replay).replayOne()).isTrue();
+  await(()->db.queryForObject("SELECT count(*) FROM trip.inbox_events",Long.class)==2);
+  assertThat(admin.getQueueInfo("trip.dlq").getMessageCount()).isZero();
+ }
 
 }
