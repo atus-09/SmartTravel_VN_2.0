@@ -46,8 +46,15 @@ export const NON_SENSITIVE_EXPLORE_FILTER_KEYS = [
   'destinationId',
   'minPrice',
   'maxPrice',
+  'priceUnit',
+  'freeOnly',
+  'includeUnknownPrice',
   'minRating',
 ] as const;
+
+// Mirrors PriceUnit; listed here because node --test loads this file without a bundler to resolve imports.
+const EXPLORE_PRICE_UNITS: readonly string[] = ['PER_ITEM', 'PER_PERSON', 'PER_TICKET', 'PER_VISIT', 'PER_NIGHT'];
+const EXPLORE_URL_FILTER_KEYS = NON_SENSITIVE_EXPLORE_FILTER_KEYS.filter(key => key !== 'q' && key !== 'categoryId');
 
 export const NEARBY_RADIUS_OPTIONS_KM = [1, 3, 5, 10, 25] as const;
 
@@ -185,6 +192,7 @@ export function buildAreasForProvince(
   geographicUnits: LocationRecord[],
   places: LocationRecord[],
   locale: AppLocale,
+  selectedAreaId = '',
 ): AreaOption[] {
   if (!provinceId) return [];
   const unitMap = buildGeoUnitMap(geographicUnits);
@@ -228,7 +236,8 @@ export function buildAreasForProvince(
 
   const hasPopulatedArea = options.some(item => item.count > 0);
   // Hide empty areas (e.g. Thủ Đức/Dĩ An before batch 5A) when sibling areas already have places.
-  return hasPopulatedArea ? options.filter(item => item.count > 0) : options;
+  // The selected area always stays listed, otherwise an applied filter would silently lose its label.
+  return hasPopulatedArea ? options.filter(item => item.count > 0 || item.id === selectedAreaId) : options;
 }
 
 function matchRank(queryNorm: string, candidates: string[]): number {
@@ -444,7 +453,23 @@ export function sanitizeExploreFiltersForRequest(filters: Record<string, string>
       out[key] = val.trim();
     }
   }
+  // Hand-edited URLs must not reach the API with values its contract rejects.
+  if (out.priceUnit && !EXPLORE_PRICE_UNITS.includes(out.priceUnit)) delete out.priceUnit;
+  for (const key of ['freeOnly', 'includeUnknownPrice']) {
+    if (out[key] && out[key] !== 'true') delete out[key];
+  }
+  if (!hasExplorePriceFilter(out)) delete out.includeUnknownPrice;
   return out;
+}
+
+export function hasExplorePriceFilter(filters: Record<string, string>): boolean {
+  return Boolean(filters.minPrice || filters.maxPrice || filters.priceUnit || filters.freeOnly === 'true');
+}
+
+/** Catalog keeps the legacy "contained in range" match unless OVERLAP is requested explicitly. */
+export function buildExploreApiFilters(filters: Record<string, string>): Record<string, string> {
+  const clean = sanitizeExploreFiltersForRequest(filters);
+  return hasExplorePriceFilter(clean) ? { ...clean, priceMatch: 'OVERLAP' } : clean;
 }
 
 export function readExploreFiltersFromSearch(search: string): {
@@ -456,11 +481,11 @@ export function readExploreFiltersFromSearch(search: string): {
   const query = params.get('q')?.trim() ?? '';
   const categoryId = params.get('categoryId')?.trim() ?? '';
   const filters: Record<string, string> = {};
-  for (const key of ['geographicUnitId', 'destinationId', 'minPrice', 'maxPrice', 'minRating'] as const) {
+  for (const key of EXPLORE_URL_FILTER_KEYS) {
     const val = params.get(key)?.trim();
     if (val) filters[key] = val;
   }
-  return { query, categoryId, filters };
+  return { query, categoryId, filters: sanitizeExploreFiltersForRequest(filters) };
 }
 
 export function buildExploreSearchParams(input: {
@@ -472,7 +497,7 @@ export function buildExploreSearchParams(input: {
   if (input.query?.trim()) params.set('q', input.query.trim());
   if (input.categoryId?.trim()) params.set('categoryId', input.categoryId.trim());
   const clean = sanitizeExploreFiltersForRequest(input.filters ?? {});
-  for (const key of ['geographicUnitId', 'destinationId', 'minPrice', 'maxPrice', 'minRating'] as const) {
+  for (const key of EXPLORE_URL_FILTER_KEYS) {
     if (clean[key]) params.set(key, clean[key]);
   }
   return params;
