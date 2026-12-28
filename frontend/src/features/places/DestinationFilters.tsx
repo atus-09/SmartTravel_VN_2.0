@@ -40,6 +40,8 @@ interface Props {
   destinations: Resource[];
   geographicUnits: Resource[];
   places: Resource[];
+  /** Unfiltered catalog used for area counts; empty while unknown, which lists areas without counts. */
+  areaPlaces: Resource[];
   taxonomyLoaded: boolean;
   nearbyFilter: NearbyBrowserFilter | null;
   nearbyBusy?: boolean;
@@ -65,6 +67,7 @@ export function DestinationFilters({
   destinations,
   geographicUnits,
   places,
+  areaPlaces,
   taxonomyLoaded,
   nearbyFilter,
   nearbyBusy = false,
@@ -96,8 +99,8 @@ export function DestinationFilters({
   );
 
   const areas = useMemo(
-    () => buildAreasForProvince(provinceId, destinations, geographicUnits, places, locale),
-    [provinceId, destinations, geographicUnits, places, locale],
+    () => buildAreasForProvince(provinceId, destinations, geographicUnits, areaPlaces, locale, destinationId),
+    [provinceId, destinations, geographicUnits, areaPlaces, locale, destinationId],
   );
 
   const suggestions = useMemo(

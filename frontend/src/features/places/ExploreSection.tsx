@@ -167,6 +167,7 @@ export function ExploreSection({
   const { isAuthenticated } = useAuth();
   const { locale, text } = useAppPreferences();
   const [places, setPlaces] = useState<Resource[]>([]);
+  const [catalogPlaces, setCatalogPlaces] = useState<Resource[]>([]);
   const [activeSpot, setActiveSpot] = useState(0);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -447,6 +448,24 @@ export function ExploreSection({
     };
   }, [travel]);
 
+  // Area counts need the whole catalog: `places` only holds the current (possibly filtered) result.
+  const draftProvinceId = filters.geographicUnitId ?? '';
+  useEffect(() => {
+    if (!draftProvinceId || catalogPlaces.length > 0 || masterCatalog.current) return;
+    let active = true;
+    void cachedFirstPlacesPage(travel)
+      .then(firstPage => fetchAllRemainingPlaces(travel, firstPage))
+      .then(rows => {
+        if (active) setCatalogPlaces(rows);
+      })
+      .catch(() => {
+        // Areas stay selectable without counts when the catalog cannot be read.
+      });
+    return () => {
+      active = false;
+    };
+  }, [travel, draftProvinceId, catalogPlaces.length]);
+
   useEffect(() => {
     let active = true;
     setFavoriteIds(new Set());
@@ -699,6 +718,7 @@ export function ExploreSection({
     );
   }
 
+  const areaPlaces = (masterCatalog.current?.places ?? catalogPlaces).filter(p => !isFixture(p));
   const baseDestinations = places.filter(p => !isFixture(p));
   const destinations = nearbyFilter
     ? baseDestinations.filter(p => {
@@ -802,6 +822,7 @@ export function ExploreSection({
                 destinations={cleanDestinations}
                 geographicUnits={cleanGeographicUnits}
                 places={baseDestinations}
+                areaPlaces={areaPlaces}
                 taxonomyLoaded={taxonomyLoaded}
                 nearbyFilter={nearbyFilter}
                 nearbyBusy={nearbyBusy}

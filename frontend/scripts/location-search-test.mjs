@@ -129,6 +129,12 @@ test('P2-07 & P2-08: GPS keys stripped from URL and Catalog requests; haversine 
   assert.ok(haversineDistanceKm(21.0285, 105.8542, 21.0385, 105.8542) > 1.0);
 });
 
+test('Empty areas are hidden except the currently selected one', () => {
+  const ids = selected => buildAreasForProvince('hcm', DESTINATIONS, UNITS, PLACES, 'vi', selected).map(a => a.id);
+  assert.deepEqual(ids(''), ['dest-q1']);
+  assert.deepEqual(ids('dest-td').sort(), ['dest-q1', 'dest-td']);
+});
+
 test('P2-10: searchLocationSuggestions resolves province Huế, never district Huế', () => {
   const res = searchLocationSuggestions('huế', { geographicUnits: UNITS, destinations: DESTINATIONS, places: PLACES, locale: 'vi' });
   assert.equal(res.filter(r => r.kind === 'province').length, 1);
