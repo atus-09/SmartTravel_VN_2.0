@@ -1,0 +1,25 @@
+{
+  "event_id": "2ce0cfce-087c-5c27-b9e7-b439d5da1bc0",
+  "event_type": "trip.festival.notification.requested.v1",
+  "schema_version": 1,
+  "aggregate_type": "trip",
+  "aggregate_id": "40000000-0000-4000-8000-000000000001",
+  "aggregate_version": 1,
+  "occurred_at": "2026-10-08T00:00:00Z",
+  "producer": "trip",
+  "correlation_id": "00000000-0000-4000-8000-000000000001",
+  "causation_id": "00000000-0000-4000-8000-000000000001",
+  "traceparent": "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01",
+  "payload": {
+    "trip_id": "40000000-0000-4000-8000-000000000001",
+    "user_id": "00000000-0000-4000-8000-000000000001",
+    "festival_id": "00000000-0000-4000-8000-000000000001",
+    "festival_version": 1,
+    "notification_kind": "MATCHED",
+    "source_event_id": "00000000-0000-4000-8000-000000000001",
+    "destination_name": "synthetic",
+    "festival_name": "synthetic",
+    "matched_from": "2027-01-05T00:00:00Z",
+    "matched_until": "2027-01-05T02:00:00Z"
+  }
+}

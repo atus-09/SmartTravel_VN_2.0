@@ -975,5 +975,103 @@ class TripDatabaseTests {
         var pageAll = festivalService.listForTrip(trip, USER);
         assertThat((List<?>) pageAll.get("items")).hasSize(21);
     }
+
+    private Map<String,Object> festivalEventEnvelope(UUID festId, long ver, String changeKind, String name, String status, String cancelReason, UUID placeId, String placeName, List<Map<String,Object>> scheds, List<String> prevDests, List<Map<String,Object>> curDests) {
+        var payload = new LinkedHashMap<String,Object>();
+        payload.put("festival_id", festId.toString());
+        payload.put("version", ver);
+        payload.put("change_kind", changeKind);
+        payload.put("name", name);
+        payload.put("status", status);
+        payload.put("cancel_reason", cancelReason);
+        payload.put("place_id", placeId == null ? null : placeId.toString());
+        payload.put("place_name", placeName);
+        payload.put("schedules", scheds);
+        payload.put("previous_destination_ids", prevDests);
+        payload.put("current_destinations", curDests);
+        return map(
+            "event_id", UUID.randomUUID().toString(),
+            "event_type", "catalog.festival.changed.v1",
+            "schema_version", 1,
+            "aggregate_type", "festival",
+            "aggregate_id", festId.toString(),
+            "aggregate_version", ver,
+            "occurred_at", java.time.Instant.now().toString(),
+            "producer", "catalog",
+            "correlation_id", UUID.randomUUID().toString(),
+            "causation_id", null,
+            "traceparent", "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
+            "payload", payload
+        );
+    }
+
+    @Test
+    void festivalChangedEventsHandleE5MaterialDiffDismissCancelHideOrderAndPurge() throws Exception {
+        // Create trip with segment An Giang (DEST) 2027-01-05..2027-01-06 -> 0 festival notification on create (E5)
+        UUID trip = id(service.create(USER, map("name","Mekong event trip","start_date","2027-01-01","end_date","2027-01-06","timezone","Asia/Ho_Chi_Minh","currency","VND","budget",1000000)).get("trip_id"));
+        service.segment(trip, USER, null, match(trip), map("destination_id",DEST.toString(),"start_date","2027-01-05","end_date","2027-01-06"));
+        var days = (List<Map<String,Object>>)service.days(trip, USER, null).get("items");
+        UUID day05 = days.stream().filter(d -> "2027-01-05".equals(d.get("date"))).map(d -> id(d.get("day_id"))).findFirst().orElseThrow();
+        assertThat(db.queryForObject("SELECT count(*) FROM trip.outbox_events WHERE event_type='trip.festival.notification.requested.v1'", Long.class)).isZero();
+
+        // P7B-01 & P7B-10 (X2): first-time event match with 2 overlapping schedules coalesces to 1 MATCHED outbox event
+        UUID festId = UUID.randomUUID(), s1 = UUID.randomUUID(), s2 = UUID.randomUUID();
+        var sched1 = map("schedule_id", s1.toString(), "starts_at", "2027-01-05T01:00:00Z", "ends_at", "2027-01-05T04:00:00Z", "status", "ACTIVE");
+        var sched2 = map("schedule_id", s2.toString(), "starts_at", "2027-01-06T01:00:00Z", "ends_at", "2027-01-06T04:00:00Z", "status", "ACTIVE");
+        var curDests = List.of(map("destination_id", DEST.toString(), "match_confidence", "NEEDS_VERIFICATION"));
+        var v1 = festivalEventEnvelope(festId, 1, "PUBLISHED", "Lễ hội Thất Sơn", "PUBLISHED", null, PLACE, "Đình Núi Sam", List.of(sched1, sched2), List.of(), curDests);
+        events.consume(v1);
+        events.consume(v1); // P7B-02 duplicate redelivery -> ignored
+        assertThat(db.queryForObject("SELECT count(*) FROM trip.trip_festival_matches WHERE trip_id=? AND match_confidence='NEEDS_VERIFICATION'", Long.class, trip)).isEqualTo(2L);
+        assertThat(db.queryForObject("SELECT count(*) FROM trip.outbox_events WHERE event_type='trip.festival.notification.requested.v1'", Long.class)).isEqualTo(1L);
+
+        // P7B-02: typo-only edit (same dates/place/status) -> 0 new notification
+        events.consume(festivalEventEnvelope(festId, 2, "UPDATED", "Lễ hội Thất Sơn (sửa chính tả)", "PUBLISHED", null, PLACE, "Đình Núi Sam", List.of(sched1, sched2), List.of(DEST.toString()), curDests));
+        assertThat(db.queryForObject("SELECT count(*) FROM trip.outbox_events WHERE event_type='trip.festival.notification.requested.v1'", Long.class)).isEqualTo(1L);
+
+        // P7B-04: dismiss both matches, then test text+date edit (P7B-03 / P7-5) still triggers 1 UPDATED notification
+        db.update("UPDATE trip.trip_festival_matches SET dismissed_at = now() WHERE trip_id=?", trip);
+        var sched1Moved = map("schedule_id", s1.toString(), "starts_at", "2027-01-05T02:00:00Z", "ends_at", "2027-01-05T05:00:00Z", "status", "ACTIVE");
+        events.consume(festivalEventEnvelope(festId, 3, "UPDATED", "Lễ hội Thất Sơn mới", "PUBLISHED", null, PLACE, "Đình Núi Sam", List.of(sched1Moved, sched2), List.of(DEST.toString()), curDests));
+        assertThat(db.queryForObject("SELECT count(*) FROM trip.outbox_events WHERE event_type='trip.festival.notification.requested.v1'", Long.class)).isEqualTo(2L);
+
+        // P7B-07: out-of-order v2 arriving after v3 must NOT overwrite version 3
+        events.consume(festivalEventEnvelope(festId, 2, "UPDATED", "Old title", "PUBLISHED", null, PLACE, "Old place", List.of(sched1, sched2), List.of(DEST.toString()), curDests));
+        assertThat(db.queryForObject("SELECT max(festival_version) FROM trip.trip_festival_matches WHERE trip_id=?", Long.class, trip)).isEqualTo(3L);
+
+        // Add s1 to itinerary, then CANCEL festival -> match_status=CANCELLED AND added_item_id KEPT, emits CANCELLED_ADDED_ITEM (P7B-05, P7-1)
+        UUID match1 = db.queryForObject("SELECT match_id FROM trip.trip_festival_matches WHERE trip_id=? AND schedule_id=?", UUID.class, trip, s1);
+        UUID addedItem = id(service.addItem(trip, USER, day05, match(trip), "k-p7b-item", item(PLACE)).get("item_id"));
+        db.update("UPDATE trip.trip_festival_matches SET added_item_id=? WHERE match_id=?", addedItem, match1);
+        events.consume(festivalEventEnvelope(festId, 4, "CANCELLED", "Lễ hội Thất Sơn mới", "CANCELLED", "Bão lớn", PLACE, "Đình Núi Sam", List.of(sched1Moved, sched2), List.of(DEST.toString()), curDests));
+        var rowCancelled = db.queryForMap("SELECT match_status, added_item_id FROM trip.trip_festival_matches WHERE match_id=?", match1);
+        assertThat(rowCancelled.get("match_status")).isEqualTo("CANCELLED");
+        assertThat(rowCancelled.get("added_item_id")).isEqualTo(addedItem);
+        assertThat(db.queryForObject("SELECT count(*) FROM trip.itinerary_items WHERE item_id=?", Long.class, addedItem)).isEqualTo(1L);
+        assertThat(db.queryForObject("SELECT count(*) FROM trip.outbox_events WHERE event_type='trip.festival.notification.requested.v1' AND payload::text LIKE '%CANCELLED_ADDED_ITEM%'", Long.class)).isEqualTo(1L);
+
+        // P7B-11: HIDDEN festival -> STALE, keeps added_item_id, 0 new notification
+        events.consume(festivalEventEnvelope(festId, 5, "HIDDEN", "Lễ hội Thất Sơn mới", "HIDDEN", null, PLACE, "Đình Núi Sam", List.of(sched1Moved, sched2), List.of(DEST.toString()), List.of()));
+        assertThat(db.queryForObject("SELECT match_status FROM trip.trip_festival_matches WHERE match_id=?", String.class, match1)).isEqualTo("STALE");
+        assertThat(db.queryForObject("SELECT added_item_id FROM trip.trip_festival_matches WHERE match_id=?", UUID.class, match1)).isEqualTo(addedItem);
+        assertThat(db.queryForObject("SELECT count(*) FROM trip.outbox_events WHERE event_type='trip.festival.notification.requested.v1'", Long.class)).isEqualTo(3L);
+
+        // P7B-06: user deletion purges trip_festival_matches completely
+        events.consume(map(
+            "event_id", UUID.randomUUID().toString(),
+            "event_type", "identity.user.deletion-requested.v1",
+            "schema_version", 1,
+            "aggregate_type", "deletion",
+            "aggregate_id", UUID.randomUUID().toString(),
+            "aggregate_version", 1,
+            "occurred_at", java.time.Instant.now().toString(),
+            "producer", "identity",
+            "correlation_id", UUID.randomUUID().toString(),
+            "causation_id", null,
+            "traceparent", "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
+            "payload", map("deletion_request_id", UUID.randomUUID().toString(), "user_id", USER.toString(), "policy_version", 1)
+        ));
+        assertThat(db.queryForObject("SELECT count(*) FROM trip.trip_festival_matches", Long.class)).isZero();
+    }
     @AfterAll static void stop(){stub.stop(0);}
 }

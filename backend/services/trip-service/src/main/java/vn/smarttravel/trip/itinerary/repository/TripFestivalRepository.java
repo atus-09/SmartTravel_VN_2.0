@@ -117,6 +117,50 @@ public class TripFestivalRepository {
                 """, version, matchId);
     }
 
+    public int updateLastNotifiedVersionForTripFestival(UUID tripId, UUID festivalId, long version) {
+        return db.update("""
+                UPDATE trip.trip_festival_matches
+                SET last_notified_version = GREATEST(last_notified_version, ?), updated_at = now()
+                WHERE trip_id = ? AND festival_id = ?
+                """, version, tripId, festivalId);
+    }
+
+    public List<Map<String, Object>> findActiveSegmentsForDestinations(Collection<UUID> destinationIds, java.time.LocalDate todayVn) {
+        if (destinationIds == null || destinationIds.isEmpty()) return List.of();
+        var placeholders = String.join(",", Collections.nCopies(destinationIds.size(), "?"));
+        var args = new ArrayList<Object>(destinationIds.size() + 1);
+        args.addAll(destinationIds);
+        args.add(todayVn);
+        return db.queryForList("""
+                SELECT d.trip_destination_id, d.trip_id, d.destination_id, d.destination_name_snapshot AS destination_name,
+                       d.start_date, d.end_date, t.user_id, t.version AS trip_version, t.status AS trip_status
+                FROM trip.trip_destinations d
+                JOIN trip.trips t ON t.trip_id = d.trip_id
+                WHERE t.deleted_at IS NULL
+                  AND t.status NOT IN ('COMPLETED', 'CANCELLED')
+                  AND d.destination_id IN (""" + placeholders + """
+                )
+                  AND d.end_date >= ?
+                ORDER BY d.trip_id ASC, d.trip_destination_id ASC
+                """, args.toArray());
+    }
+
+    public List<Map<String, Object>> findActiveMatchesForFestival(UUID festivalId, java.time.LocalDate todayVn) {
+        return db.queryForList("""
+                SELECT m.*, d.destination_id, d.destination_name_snapshot AS destination_name,
+                       d.start_date, d.end_date, t.user_id, t.version AS trip_version
+                FROM trip.trip_festival_matches m
+                JOIN trip.trip_destinations d
+                  ON d.trip_id = m.trip_id AND d.trip_destination_id = m.trip_destination_id
+                JOIN trip.trips t ON t.trip_id = m.trip_id
+                WHERE m.festival_id = ?
+                  AND t.deleted_at IS NULL
+                  AND t.status NOT IN ('COMPLETED', 'CANCELLED')
+                  AND d.end_date >= ?
+                ORDER BY m.trip_id ASC, m.trip_destination_id ASC, m.schedule_id ASC
+                """, festivalId, todayVn);
+    }
+
     public int setDismissed(UUID tripId, UUID matchId) {
         return db.update("""
                 UPDATE trip.trip_festival_matches

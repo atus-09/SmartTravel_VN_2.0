@@ -282,6 +282,9 @@ op('identity','/api/v1/me/sessions','get','listSessions',response=page(SESSION))
 op('identity','/api/v1/me/sessions/{session_id}','delete','revokeSession',code=204)
 op('identity','/api/v1/me/notifications','get','listNotifications',response=page(NOTIFICATION))
 op('identity','/api/v1/me/notifications/{notification_id}/read','patch','readNotification',response=NOTIFICATION,idem=True)
+NOTIFICATION_PREFS=obj({'festival_notifications_enabled':B})
+op('identity','/api/v1/me/notification-preferences','get','getNotificationPreferences',response=NOTIFICATION_PREFS,scope='identity:read')
+op('identity','/api/v1/me/notification-preferences','put','putNotificationPreferences',request=NOTIFICATION_PREFS,response=NOTIFICATION_PREFS,scope='identity:write')
 op('identity','/api/v1/me/deletion-requests','post','requestDeletion',obj({'policy_version':V}),ACK,202,idem=True)
 op('identity','/api/v1/admin/users','get','adminUsers',response=page(USER),scope='identity:admin')
 op('identity','/api/v1/admin/users/{user_id}/status','patch','adminUserStatus',obj({'status':enum('ACTIVE','DISABLED')}),USER,scope='identity:admin',version=True)
@@ -413,7 +416,7 @@ def event(name,producer,consumers,payload,aggregate,command=False):
     messages[name]={'schema':schema,'producer':producer,'consumers':consumers,'kind':'command' if command else 'event','example':sample(schema)}
     example=messages[name]['example']
     example['event_id']=str(uuid.uuid5(uuid.NAMESPACE_URL,'smarttravel-fixture:'+name))
-    aggregate_key={'place':'place_id','user':'user_id','preferences':'user_id','rating':'place_id','trip':'trip_id','source':'source_id','contribution':'contribution_id','deletion':'deletion_request_id','claim':'claim_id','import':'command_id','model':'model_version_id','review_report':'report_id'}.get(aggregate)
+    aggregate_key={'place':'place_id','user':'user_id','preferences':'user_id','rating':'place_id','trip':'trip_id','source':'source_id','contribution':'contribution_id','deletion':'deletion_request_id','claim':'claim_id','import':'command_id','model':'model_version_id','review_report':'report_id','festival':'festival_id'}.get(aggregate)
     example['aggregate_id']=example['payload'].get(aggregate_key,example['event_id'])
     example['traceparent']='00-'+'a'*32+'-'+'b'*16+'-01'
 
@@ -468,6 +471,47 @@ for result in ['applied','rejected']:
     event(f'catalog.place-import.{result}.v1','catalog',['ingestion'],obj(payload),'import')
 event('ingestion.source-policy.changed.v1','ingestion',['catalog','intelligence'],POLICY,'source')
 event('intelligence.model.deployed.v1','intelligence',['identity'],obj({'use_case':enum('PLACE_RECOMMENDATION'),'model_version_id':U,'deployment_id':U,'reason':S}),'model')
+FESTIVAL_DEST_REF = obj({'destination_id': U, 'match_confidence': enum('CONFIRMED', 'NEEDS_VERIFICATION')})
+FESTIVAL_SCHED_EVENT = obj({'schedule_id': U, 'starts_at': T, 'ends_at': T, 'status': enum('ACTIVE', 'CANCELLED')})
+FESTIVAL_CHANGED_PAYLOAD = obj({
+    'festival_id': U,
+    'version': V,
+    'change_kind': enum('PUBLISHED', 'UPDATED', 'CANCELLED', 'HIDDEN', 'ARCHIVED'),
+    'name': S,
+    'status': enum('PUBLISHED', 'CANCELLED', 'HIDDEN', 'ARCHIVED'),
+    'cancel_reason': NULLABLE_TEXT,
+    'place_id': NULLABLE_UUID,
+    'place_name': NULLABLE_TEXT,
+    'schedules': arr(FESTIVAL_SCHED_EVENT, 100),
+    'previous_destination_ids': arr(U, 100),
+    'current_destinations': arr(FESTIVAL_DEST_REF, 100),
+})
+event('catalog.festival.changed.v1', 'catalog', ['trip'], FESTIVAL_CHANGED_PAYLOAD, 'festival')
+messages['catalog.festival.changed.v1']['example']['payload']['schedules'] = [{
+    'schedule_id': str(uuid.uuid5(uuid.NAMESPACE_URL, 'smarttravel-fixture:festival-sched-1')),
+    'starts_at': '2027-01-05T00:00:00Z',
+    'ends_at': '2027-01-05T08:00:00Z',
+    'status': 'ACTIVE',
+}]
+messages['catalog.festival.changed.v1']['example']['payload']['current_destinations'] = [{
+    'destination_id': str(uuid.uuid5(uuid.NAMESPACE_URL, 'smarttravel-fixture:festival-dest-1')),
+    'match_confidence': 'CONFIRMED',
+}]
+TRIP_FESTIVAL_NOTIF_PAYLOAD = obj({
+    'trip_id': U,
+    'user_id': U,
+    'festival_id': U,
+    'festival_version': V,
+    'notification_kind': enum('MATCHED', 'UPDATED', 'CANCELLED_ADDED_ITEM'),
+    'source_event_id': U,
+    'destination_name': S,
+    'festival_name': S,
+    'matched_from': T,
+    'matched_until': T,
+})
+event('trip.festival.notification.requested.v1', 'trip', ['identity'], TRIP_FESTIVAL_NOTIF_PAYLOAD, 'trip')
+messages['trip.festival.notification.requested.v1']['example']['payload']['matched_from'] = '2027-01-05T00:00:00Z'
+messages['trip.festival.notification.requested.v1']['example']['payload']['matched_until'] = '2027-01-05T02:00:00Z'
 
 def write():
     def save(path,value):

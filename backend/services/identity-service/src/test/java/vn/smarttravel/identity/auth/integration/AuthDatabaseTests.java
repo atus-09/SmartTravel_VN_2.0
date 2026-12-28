@@ -203,6 +203,10 @@ class AuthDatabaseTests {
         provider(covered,"/api/v1/me/notifications",HttpMethod.GET,"/api/v1/me/notifications",null,token,200);
         UUID notification=db.queryForObject("SELECT notification_id FROM identity.notifications WHERE user_id=?",UUID.class,user);
         provider(covered,"/api/v1/me/notifications/{notification_id}/read",HttpMethod.PATCH,"/api/v1/me/notifications/"+notification+"/read",null,token,200,"Idempotency-Key","read");
+        var defaultPrefs=provider(covered,"/api/v1/me/notification-preferences",HttpMethod.GET,"/api/v1/me/notification-preferences",null,token,200).getBody();
+        assertThat(defaultPrefs).containsEntry("festival_notifications_enabled",true);
+        var updatedPrefs=provider(covered,"/api/v1/me/notification-preferences",HttpMethod.PUT,"/api/v1/me/notification-preferences",Map.of("festival_notifications_enabled",false),token,200).getBody();
+        assertThat(updatedPrefs).containsEntry("festival_notifications_enabled",false);
         var admin=active(); db.update("INSERT INTO identity.user_roles(user_id,role_code) VALUES (?,'ADMIN')",admin.user()); String adminToken=(String)login(admin).get("access_token");
         var target=active();
         provider(covered,"/api/v1/admin/users",HttpMethod.GET,"/api/v1/admin/users",null,adminToken,200);
@@ -213,7 +217,7 @@ class AuthDatabaseTests {
         provider(covered,"/internal/v1/users/preferences/batch",HttpMethod.POST,"/internal/v1/users/preferences/batch",Map.of("ids",java.util.List.of(user)),workload,200);
         var deletion=provider(covered,"/api/v1/me/deletion-requests",HttpMethod.POST,"/api/v1/me/deletion-requests",Map.of("policy_version",1),token,202,"Idempotency-Key","delete").getBody();
         provider(covered,"/internal/v1/deletion-requests/{request_id}",HttpMethod.GET,"/internal/v1/deletion-requests/"+deletion.get("request_id"),null,workload,200);
-        assertThat(covered).hasSize(26);
+        assertThat(covered).hasSize(28);
         var expected=new java.util.HashSet<String>(); var paths=json.readTree(findContract("openapi/identity.yaml").toFile()).path("paths");
         paths.fields().forEachRemaining(entry -> entry.getValue().fields().forEachRemaining(method -> expected.add(method.getKey().toUpperCase()+" "+entry.getKey())));
         assertThat(covered).containsExactlyInAnyOrderElementsOf(expected);

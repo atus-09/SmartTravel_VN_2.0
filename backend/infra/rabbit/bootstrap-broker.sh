@@ -14,14 +14,14 @@ rabbitmqctl -q set_topic_permissions -p smarttravel identity_runtime identity.ev
 rabbitmqctl -q set_topic_permissions -p smarttravel identity_runtime identity.inbound '^$' '.*'
 # The test-only publisher has no database credentials or access to the runtime's outbound exchange.
 rabbitmqctl -q set_permissions -p smarttravel p01_fixture '^$' '^identity\.inbound$' '^$'
-rabbitmqctl -q set_topic_permissions -p smarttravel p01_fixture identity.inbound '^(catalog\.(category\.changed|business-claim\.reviewed|contribution\.(applied|rejected))|community\.review\.(changed|reported)|trip\.changed|domain\.user-data-deleted|intelligence\.model\.deployed)\.v1$' '^$'
+rabbitmqctl -q set_topic_permissions -p smarttravel p01_fixture identity.inbound '^(catalog\.(category\.changed|business-claim\.reviewed|contribution\.(applied|rejected))|community\.review\.(changed|reported)|trip\.(changed|festival\.notification\.requested)|domain\.user-data-deleted|intelligence\.model\.deployed)\.v1$' '^$'
 # Optional operator credential is never injected into the normal application.
 if [ -n "${BROKER_OPERATOR_PASSWORD:-}" ]; then
   if ! rabbitmqctl -q list_users | grep -q '^identity_operator[[:space:]]'; then
     rabbitmqctl -q add_user identity_operator "$BROKER_OPERATOR_PASSWORD" >/dev/null
   fi
   rabbitmqctl -q set_permissions -p smarttravel identity_operator '^$' '^identity\.inbound$' '^identity\.dlq$'
-  rabbitmqctl -q set_topic_permissions -p smarttravel identity_operator identity.inbound '^(catalog\.(category\.changed|business-claim\.reviewed|contribution\.(applied|rejected))|community\.review\.(changed|reported)|trip\.changed|domain\.user-data-deleted|intelligence\.model\.deployed)\.v1$' '^$'
+  rabbitmqctl -q set_topic_permissions -p smarttravel identity_operator identity.inbound '^(catalog\.(category\.changed|business-claim\.reviewed|contribution\.(applied|rejected))|community\.review\.(changed|reported)|trip\.(changed|festival\.notification\.requested)|domain\.user-data-deleted|intelligence\.model\.deployed)\.v1$' '^$'
 fi
 
 # Independent P01 service transports, enabled only when their workload secret is injected.
@@ -49,8 +49,8 @@ if [ -n "${TRIP_BROKER_PASSWORD:-}" ]; then
   fi
   rabbitmqctl -q set_permissions -p smarttravel trip_runtime '^trip\..*' '^trip\.(events|inbox|dlq|deadletters|p01\.capture)$' '^trip\..*'
   rabbitmqctl -q set_topic_permissions -p smarttravel trip_runtime trip.events '^(trip\..*|domain\.user-data-deleted\.v1)$' '.*'
-  rabbitmqctl -q set_topic_permissions -p smarttravel trip_runtime trip.inbound '^$' '^(identity\.user\.status\-changed\.v1|identity\.user\.deletion\-requested\.v1|catalog\.place\.upserted\.v1|catalog\.place\.visibility\-changed\.v1|catalog\.destination\.changed\.v1)$'
-  rabbitmqctl -q set_topic_permissions -p smarttravel p01_fixture trip.inbound '^(identity\.user\.status\-changed\.v1|identity\.user\.deletion\-requested\.v1|catalog\.place\.upserted\.v1|catalog\.place\.visibility\-changed\.v1|catalog\.destination\.changed\.v1)$' '^$'
+  rabbitmqctl -q set_topic_permissions -p smarttravel trip_runtime trip.inbound '^$' '^(identity\.user\.status\-changed\.v1|identity\.user\.deletion\-requested\.v1|catalog\.place\.upserted\.v1|catalog\.place\.visibility\-changed\.v1|catalog\.destination\.changed\.v1|catalog\.festival\.changed\.v1)$'
+  rabbitmqctl -q set_topic_permissions -p smarttravel p01_fixture trip.inbound '^(identity\.user\.status\-changed\.v1|identity\.user\.deletion\-requested\.v1|catalog\.place\.upserted\.v1|catalog\.place\.visibility\-changed\.v1|catalog\.destination\.changed\.v1|catalog\.festival\.changed\.v1)$' '^$'
 fi
 if [ -n "${INGESTION_BROKER_PASSWORD:-}" ]; then
   if ! rabbitmqctl -q list_users | grep -q '^ingestion_runtime[[:space:]]'; then
@@ -93,7 +93,7 @@ if [ -n "${TRIP_BROKER_OPERATOR_PASSWORD:-}" ]; then
     rabbitmqctl -q add_user trip_operator "$TRIP_BROKER_OPERATOR_PASSWORD" >/dev/null
   fi
   rabbitmqctl -q set_permissions -p smarttravel trip_operator '^$' '^trip\.inbound$' '^trip\.dlq$'
-  rabbitmqctl -q set_topic_permissions -p smarttravel trip_operator trip.inbound '^(identity\.user\.status\-changed\.v1|identity\.user\.deletion\-requested\.v1|catalog\.place\.upserted\.v1|catalog\.place\.visibility\-changed\.v1|catalog\.destination\.changed\.v1)$' '^$'
+  rabbitmqctl -q set_topic_permissions -p smarttravel trip_operator trip.inbound '^(identity\.user\.status\-changed\.v1|identity\.user\.deletion\-requested\.v1|catalog\.place\.upserted\.v1|catalog\.place\.visibility\-changed\.v1|catalog\.destination\.changed\.v1|catalog\.festival\.changed\.v1)$' '^$'
 fi
 
 if [ -n "${INGESTION_BROKER_OPERATOR_PASSWORD:-}" ]; then

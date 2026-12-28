@@ -46,7 +46,7 @@ def main():
    run(["docker","exec","--user","rabbitmq",broker,"rabbitmqctl","set_permissions","-p","smarttravel","platform_admin",".*",".*",".*"],benv)
    run(["docker","exec","--user","rabbitmq",broker,"rabbitmqctl","add_user",SERVICE+"_operator",broker_operator],benv)
    run(["docker","exec","--user","rabbitmq",broker,"rabbitmqctl","set_permissions","-p","smarttravel",SERVICE+"_operator","^$","^"+SERVICE+r"\.inbound$","^"+SERVICE+r"\.dlq$"],benv)
-   run(["docker","exec","--user","rabbitmq",broker,"rabbitmqctl","set_topic_permissions","-p","smarttravel",SERVICE+"_operator",SERVICE+".inbound",'^(catalog\\.place\\.visibility-changed\\.v1|catalog\\.place\\.upserted\\.v1|catalog\\.destination\\.changed\\.v1|identity\\.user\\.status-changed\\.v1|identity\\.user\\.deletion-requested\\.v1)$',".*"],benv)
+   run(["docker","exec","--user","rabbitmq",broker,"rabbitmqctl","set_topic_permissions","-p","smarttravel",SERVICE+"_operator",SERVICE+".inbound",'^(catalog\\.place\\.visibility-changed\\.v1|catalog\\.place\\.upserted\\.v1|catalog\\.destination\\.changed\\.v1|catalog\\.festival\\.changed\\.v1|identity\\.user\\.status-changed\\.v1|identity\\.user\\.deletion-requested\\.v1)$',".*"],benv)
    bport=run(["docker","port",broker,"5672"],benv).split(":")[-1]
    test_env.update(DOMAIN_TRANSPORT_TESTS="true",BROKER_HOST="127.0.0.1",BROKER_PORT=bport,BROKER_USERNAME=SERVICE+"_runtime",BROKER_PASSWORD=broker_runtime,BROKER_VHOST="smarttravel",BROKER_ADMIN_PASSWORD=broker_admin,BROKER_OPERATOR_PASSWORD=broker_operator)
   wrapper=str(ROOT/"backend"/("mvnw.cmd" if os.name=="nt" else "mvnw"))

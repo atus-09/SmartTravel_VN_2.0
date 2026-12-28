@@ -13,6 +13,7 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import vn.smarttravel.identity.notifications.client.CommunityContributionClient;
+import vn.smarttravel.identity.notifications.repository.NotificationPreferenceRepository;
 import vn.smarttravel.identity.notifications.repository.NotificationRepository;
 import vn.smarttravel.identity.security.service.CurrentUser;
 
@@ -28,6 +29,7 @@ public class NotificationConsumer {
             "community.review.changed.v1", "Đánh giá của bạn đã được cập nhật",
             "community.review.reported.v1", "Đánh giá mới được báo cáo",
             "trip.changed.v1", "Lịch trình của bạn đã được cập nhật",
+            "trip.festival.notification.requested.v1", "Cập nhật lễ hội trong chuyến đi của bạn",
             "catalog.contribution.applied.v1", "Đóng góp địa điểm của bạn đã được áp dụng",
             "catalog.contribution.rejected.v1", "Đóng góp địa điểm chưa thể áp dụng",
             "intelligence.model.deployed.v1", "Mô hình gợi ý mới đã được triển khai");
@@ -51,13 +53,24 @@ public class NotificationConsumer {
     private final TransactionTemplate tx;
     private final CommunityContributionClient communityClient;
     private final boolean notifyReviewerOnRejection;
+    private final NotificationPreferenceRepository preferences;
 
     public NotificationConsumer(
             ObjectMapper json,
             NotificationRepository repository,
             CurrentUser current,
             TransactionTemplate tx) {
-        this(json, repository, current, tx, null, true);
+        this(json, repository, current, tx, null, true, null);
+    }
+
+    public NotificationConsumer(
+            ObjectMapper json,
+            NotificationRepository repository,
+            CurrentUser current,
+            TransactionTemplate tx,
+            CommunityContributionClient communityClient,
+            boolean notifyReviewerOnRejection) {
+        this(json, repository, current, tx, communityClient, notifyReviewerOnRejection, null);
     }
 
     @Autowired
@@ -67,13 +80,15 @@ public class NotificationConsumer {
             CurrentUser current,
             TransactionTemplate tx,
             CommunityContributionClient communityClient,
-            @Value("${identity.notifications.notify-reviewer-on-rejection:true}") boolean notifyReviewerOnRejection) {
+            @Value("${identity.notifications.notify-reviewer-on-rejection:true}") boolean notifyReviewerOnRejection,
+            NotificationPreferenceRepository preferences) {
         this.json = json;
         this.repository = repository;
         this.current = current;
         this.tx = tx;
         this.communityClient = communityClient;
         this.notifyReviewerOnRejection = notifyReviewerOnRejection;
+        this.preferences = preferences;
         var factory = JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012);
         for (String type : TITLES.keySet()) {
             try (var stream = new ClassPathResource("contracts/events/" + type + ".schema.json").getInputStream()) {
@@ -100,6 +115,7 @@ public class NotificationConsumer {
             case "community.review.reported.v1" -> acceptReviewReported(envelope);
             case "catalog.contribution.applied.v1" -> acceptContributionApplied(envelope);
             case "catalog.contribution.rejected.v1" -> acceptContributionRejected(envelope);
+            case "trip.festival.notification.requested.v1" -> acceptTripFestivalNotification(envelope);
             case "intelligence.model.deployed.v1" -> acceptModelDeployed(envelope);
             default -> throw new IllegalArgumentException("Unsupported notification event type");
         }
@@ -304,6 +320,62 @@ public class NotificationConsumer {
                     repository.create(entry.getKey(), event, "intelligence.model.deployed.v1", encoded);
                 }
             }
+        });
+    }
+
+    private void acceptTripFestivalNotification(JsonNode envelope) {
+        var payload = envelope.get("payload");
+        UUID event = UUID.fromString(envelope.get("event_id").asText());
+        UUID aggregate = UUID.fromString(envelope.get("aggregate_id").asText());
+        UUID tripId = UUID.fromString(payload.get("trip_id").asText());
+        UUID userId = UUID.fromString(payload.get("user_id").asText());
+        UUID festivalId = UUID.fromString(payload.get("festival_id").asText());
+        UUID sourceEventId = UUID.fromString(payload.get("source_event_id").asText());
+        String kind = payload.get("notification_kind").asText();
+        String destName = payload.get("destination_name").asText();
+        String festName = payload.get("festival_name").asText();
+        String matchedFrom = payload.get("matched_from").asText();
+        String matchedUntil = payload.get("matched_until").asText();
+        if (!aggregate.equals(tripId) || envelope.get("aggregate_version").asLong() < 1) {
+            throw new IllegalArgumentException("Inconsistent trip festival notification event");
+        }
+        String title = switch (kind) {
+            case "CANCELLED_ADDED_ITEM" -> "Lễ hội trong lịch trình đã bị hủy";
+            case "UPDATED" -> "Lễ hội trong chuyến đi có thay đổi";
+            default -> "Có lễ hội mới trùng với chuyến đi";
+        };
+        String body = switch (kind) {
+            case "CANCELLED_ADDED_ITEM" -> festName + " tại " + destName + " đã bị hủy. Mục lịch trình vẫn được giữ để bạn điều chỉnh.";
+            case "UPDATED" -> festName + " tại " + destName + " vừa cập nhật lịch hoặc địa điểm.";
+            default -> festName + " diễn ra tại " + destName + " trong thời gian bạn ở đó.";
+        };
+        var notifPayload = new LinkedHashMap<String, Object>();
+        notifPayload.put("title", title);
+        notifPayload.put("body", body);
+        notifPayload.put("category", "TRIP");
+        notifPayload.put("status_badge", "CANCELLED_ADDED_ITEM".equals(kind) ? "CANCELLED" : "UPDATED".equals(kind) ? "UPDATED" : "ACTIVE");
+        notifPayload.put("object_id", tripId);
+        notifPayload.put("trip_id", tripId);
+        notifPayload.put("festival_id", festivalId);
+        notifPayload.put("notification_kind", kind);
+        notifPayload.put("destination_name", destName);
+        notifPayload.put("festival_name", festName);
+        notifPayload.put("matched_from", matchedFrom);
+        notifPayload.put("matched_until", matchedUntil);
+        String encoded = encode(notifPayload);
+
+        tx.executeWithoutResult(status -> {
+            Map<String, Object> account;
+            try {
+                account = current.lockUser(userId);
+            } catch (vn.smarttravel.identity.shared.exception.IdentityException e) {
+                account = null;
+            }
+            if (!repository.claim(event)) return;
+            if (!CurrentUser.active(account)) return;
+            if (preferences != null && !preferences.isFestivalEnabled(userId)) return;
+            // Q6 & dedup: always use repository.create with deterministic source_event_id and enqueueEmail=false.
+            repository.create(userId, sourceEventId, "trip.festival.notification.requested.v1", encoded, false);
         });
     }
 
