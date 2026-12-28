@@ -343,4 +343,54 @@ class BrokerDatabaseTests {
         await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> assertThat(queueCount("identity.dlq")).isEqualTo(1));
         assertThat(db.queryForObject("SELECT count(*) FROM identity.inbox_events WHERE event_id=?", Integer.class, badEventId)).isZero();
     }
+
+    @Test void tripFestivalNotificationRespectsV10PreferenceNoEmailAndDedup() throws Exception {
+        UUID optedInUser = user();
+        UUID optedOutUser = user();
+        db.update("INSERT INTO identity.notification_preferences(user_id, festival_notifications_enabled) VALUES (?, false)", optedOutUser);
+
+        UUID tripId = UUID.randomUUID(), festId = UUID.randomUUID(), src1 = UUID.randomUUID(), src2 = UUID.randomUUID();
+        var ev1 = json.createObjectNode();
+        ev1.put("event_id", UUID.randomUUID().toString())
+                .put("event_type", "trip.festival.notification.requested.v1")
+                .put("schema_version", 1)
+                .put("aggregate_type", "trip")
+                .put("aggregate_id", tripId.toString())
+                .put("aggregate_version", 1)
+                .put("occurred_at", java.time.Instant.now().toString())
+                .put("producer", "trip")
+                .put("correlation_id", UUID.randomUUID().toString())
+                .putNull("causation_id")
+                .put("traceparent", "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01");
+        ev1.putObject("payload")
+                .put("trip_id", tripId.toString())
+                .put("user_id", optedInUser.toString())
+                .put("festival_id", festId.toString())
+                .put("festival_version", 1)
+                .put("notification_kind", "MATCHED")
+                .put("source_event_id", src1.toString())
+                .put("destination_name", "An Giang")
+                .put("festival_name", "Lễ hội Vía Bà")
+                .put("matched_from", "2027-01-05T00:00:00Z")
+                .put("matched_until", "2027-01-05T02:00:00Z");
+        byte[] bytes1 = json.writeValueAsBytes(ev1);
+        operatorPublisher.publish("identity.inbound", "trip.festival.notification.requested.v1", bytes1, ev1.get("event_id").asText());
+        operatorPublisher.publish("identity.inbound", "trip.festival.notification.requested.v1", bytes1, ev1.get("event_id").asText());
+        await().atMost(Duration.ofSeconds(15)).untilAsserted(() ->
+                assertThat(db.queryForObject("SELECT count(*) FROM identity.notifications WHERE user_id=? AND notification_type='trip.festival.notification.requested.v1'", Integer.class, optedInUser)).isEqualTo(1));
+        assertThat(db.queryForObject("SELECT count(*) FROM identity.notification_deliveries d JOIN identity.notifications n USING(notification_id) WHERE n.user_id=? AND d.channel='EMAIL'", Integer.class, optedInUser)).isZero();
+
+        // Opt-out user receives 0 notifications
+        UUID ev2Id = UUID.randomUUID();
+        var ev2 = ev1.deepCopy();
+        ev2.put("event_id", ev2Id.toString());
+        ((com.fasterxml.jackson.databind.node.ObjectNode) ev2.get("payload"))
+                .put("user_id", optedOutUser.toString())
+                .put("source_event_id", src2.toString());
+        operatorPublisher.publish("identity.inbound", "trip.festival.notification.requested.v1", json.writeValueAsBytes(ev2), ev2Id.toString());
+        await().atMost(Duration.ofSeconds(15)).untilAsserted(() ->
+                assertThat(db.queryForObject("SELECT count(*) FROM identity.inbox_events WHERE event_id=?", Integer.class, ev2Id)).isEqualTo(1));
+        assertThat(db.queryForObject("SELECT count(*) FROM identity.notifications WHERE user_id=?", Integer.class, optedOutUser)).isZero();
+        assertThat(queueCount("identity.dlq")).isZero();
+    }
 }

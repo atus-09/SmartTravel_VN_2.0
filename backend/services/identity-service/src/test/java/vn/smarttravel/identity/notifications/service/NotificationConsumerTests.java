@@ -37,6 +37,7 @@ class NotificationConsumerTests {
                 "community.review.changed.v1",
                 "community.review.reported.v1",
                 "trip.changed.v1",
+                "trip.festival.notification.requested.v1",
                 "catalog.contribution.applied.v1",
                 "catalog.contribution.rejected.v1",
                 "intelligence.model.deployed.v1");
@@ -117,5 +118,57 @@ class NotificationConsumerTests {
         assertThat(saved).contains("\"error_code\":\"OTHER\"");
         assertThat(saved).doesNotContain("<script>");
         assertThat(saved).doesNotContain("evil.example");
+    }
+
+    @Test
+    void festivalNotificationUsesDeterministicSourceEventIdNoEmailAndRespectsOptOut() {
+        var repo = mock(NotificationRepository.class);
+        var prefs = mock(vn.smarttravel.identity.notifications.repository.NotificationPreferenceRepository.class);
+        var current = mock(CurrentUser.class);
+        UUID userId = UUID.randomUUID();
+        UUID tripId = UUID.randomUUID();
+        UUID festId = UUID.randomUUID();
+        UUID sourceEventId = UUID.randomUUID();
+        UUID eventId1 = UUID.randomUUID();
+        UUID eventId2 = UUID.randomUUID();
+
+        when(current.lockUser(userId)).thenReturn(Map.of("user_id", userId, "status", "ACTIVE"));
+        when(repo.claim(eventId1)).thenReturn(true);
+        when(repo.claim(eventId2)).thenReturn(true);
+        when(prefs.isFestivalEnabled(userId)).thenReturn(true, false);
+
+        var consumer = new NotificationConsumer(json, repo, current, immediateTx(), null, true, prefs);
+        ObjectNode event = json.createObjectNode();
+        event.put("event_id", eventId1.toString())
+                .put("event_type", "trip.festival.notification.requested.v1")
+                .put("schema_version", 1)
+                .put("aggregate_type", "trip")
+                .put("aggregate_id", tripId.toString())
+                .put("aggregate_version", 1)
+                .put("occurred_at", Instant.now().toString())
+                .put("producer", "trip")
+                .put("correlation_id", UUID.randomUUID().toString())
+                .putNull("causation_id")
+                .put("traceparent", "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01");
+        event.putObject("payload")
+                .put("trip_id", tripId.toString())
+                .put("user_id", userId.toString())
+                .put("festival_id", festId.toString())
+                .put("festival_version", 2)
+                .put("notification_kind", "CANCELLED_ADDED_ITEM")
+                .put("source_event_id", sourceEventId.toString())
+                .put("destination_name", "An Giang")
+                .put("festival_name", "Lễ hội thử nghiệm")
+                .put("matched_from", "2027-01-05T00:00:00Z")
+                .put("matched_until", "2027-01-05T02:00:00Z");
+
+        // Opt-in: creates in-app only (enqueueEmail=false) with deterministic source_event_id
+        consumer.accept(event);
+        verify(repo, times(1)).create(eq(userId), eq(sourceEventId), eq("trip.festival.notification.requested.v1"), contains("Lễ hội thử nghiệm"), eq(false));
+
+        // Opt-out: claims event and creates NO notification
+        event.put("event_id", eventId2.toString());
+        consumer.accept(event);
+        verify(repo, times(1)).create(any(), any(), eq("trip.festival.notification.requested.v1"), any(), anyBoolean());
     }
 }

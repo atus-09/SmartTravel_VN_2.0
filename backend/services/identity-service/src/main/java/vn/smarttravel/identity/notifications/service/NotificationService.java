@@ -2,9 +2,11 @@ package vn.smarttravel.identity.notifications.service;
 
 import java.time.Instant;
 import java.util.*;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
+import vn.smarttravel.identity.notifications.repository.NotificationPreferenceRepository;
 import vn.smarttravel.identity.notifications.repository.NotificationRepository;
 import vn.smarttravel.identity.security.service.CurrentUser;
 import vn.smarttravel.identity.infrastructure.persistence.service.IdentityMutations;
@@ -20,10 +22,37 @@ public class NotificationService {
     private final AccountMail secrets;
     private final CursorPages pages;
     private final TransactionTemplate tx;
+    private final NotificationPreferenceRepository preferences;
     public NotificationService(NotificationRepository repository, CurrentUser current, IdentityMutations mutations,
                                AccountMail secrets, CursorPages pages, TransactionTemplate tx) {
+        this(repository, current, mutations, secrets, pages, tx, null);
+    }
+    @Autowired
+    public NotificationService(NotificationRepository repository, CurrentUser current, IdentityMutations mutations,
+                               AccountMail secrets, CursorPages pages, TransactionTemplate tx,
+                               NotificationPreferenceRepository preferences) {
         this.repository=repository; this.current=current; this.mutations=mutations;
-        this.secrets=secrets; this.pages=pages; this.tx=tx;
+        this.secrets=secrets; this.pages=pages; this.tx=tx; this.preferences=preferences;
+    }
+    public Map<String,Object> getPreferences(Jwt jwt) {
+        return tx.execute(status -> {
+            UUID user = current.requireUser(jwt);
+            boolean enabled = preferences == null || preferences.isFestivalEnabled(user);
+            return Map.of("festival_notifications_enabled", enabled);
+        });
+    }
+    public Map<String,Object> putPreferences(Jwt jwt, Map<String,Object> body) {
+        if (body == null || body.size() != 1 || !(body.get("festival_notifications_enabled") instanceof Boolean enabled)) {
+            throw new IdentityException(400, "INVALID_INPUT", "festival_notifications_enabled boolean is required");
+        }
+        return tx.execute(status -> {
+            UUID user = current.requireUser(jwt);
+            current.lockUser(user);
+            if (preferences == null) {
+                throw new IdentityException(503, "PREFERENCES_UNAVAILABLE");
+            }
+            return preferences.setFestivalEnabled(user, enabled);
+        });
     }
     public Map<String,Object> list(Jwt jwt, String cursor, int limit) {
         return tx.execute(status -> {

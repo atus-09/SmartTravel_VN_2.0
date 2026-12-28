@@ -43,6 +43,16 @@ public class NotificationController {
         return ResponseEntity.ok().eTag("\""+result.get("version")+"\"").body(result);
     }
 
+    @GetMapping("/api/v1/me/notification-preferences")
+    Map<String,Object> getPreferences(@AuthenticationPrincipal Jwt jwt) {
+        return service.getPreferences(jwt);
+    }
+
+    @PutMapping("/api/v1/me/notification-preferences")
+    Map<String,Object> putPreferences(@AuthenticationPrincipal Jwt jwt, @RequestBody Map<String,Object> body) {
+        return service.putPreferences(jwt, body);
+    }
+
     @PostMapping("/internal/v1/notifications")
     @ResponseStatus(HttpStatus.CREATED)
     Map<String,Object> createInternal(

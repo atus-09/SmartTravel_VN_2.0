@@ -126,6 +126,11 @@ public class NotificationRepository {
                    payload->>'body' AS body,
                    coalesce(payload->>'reason', payload->>'rejection_reason') AS reason,
                    payload->>'object_id' AS object_id,
+                   payload->>'trip_id' AS trip_id,
+                   payload->>'festival_id' AS festival_id,
+                   payload->>'notification_kind' AS notification_kind,
+                   payload->>'destination_name' AS destination_name,
+                   payload->>'festival_name' AS festival_name,
                    created_at,
                    (read_at IS NOT NULL) AS read,
                    version
