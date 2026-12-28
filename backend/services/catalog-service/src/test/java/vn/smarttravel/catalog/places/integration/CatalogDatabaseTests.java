@@ -920,6 +920,12 @@ class CatalogDatabaseTests {
                 "schedules", List.of(Map.of("starts_at", s1Start, "ends_at", s1End))), USER))
                 .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
                 .hasMessageContaining("422");
+        // Non-EVENT offerings preserve legacy 404 when their anchor place is unpublished (P03 F03).
+        assertThatThrownBy(() -> offerings.create(Map.of(
+                "place_id", draftPlace.toString(), "type", "ACTIVITY", "name", "Draft Venue Activity",
+                "status", "PUBLISHED"), USER))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .hasMessageContaining("404");
 
         // Create & publish valid EVENT festival with 2 schedules.
         var created = offerings.create(Map.of(

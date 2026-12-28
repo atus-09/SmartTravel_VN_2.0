@@ -306,9 +306,13 @@ public class OfferingRepository {
             }
         }
         if (row.get("place_id") != null) {
-            var p = events.place((UUID) row.get("place_id"), false);
-            if (!"PUBLISHED".equals(p.get("status"))) {
-                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Place unpublished");
+            if ("EVENT".equals(row.get("item_type"))) {
+                var p = events.place((UUID) row.get("place_id"), false);
+                if (!"PUBLISHED".equals(p.get("status"))) {
+                    throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Place unpublished");
+                }
+            } else {
+                events.place((UUID) row.get("place_id"), true);
             }
         }
         if (row.get("destination_id") != null
