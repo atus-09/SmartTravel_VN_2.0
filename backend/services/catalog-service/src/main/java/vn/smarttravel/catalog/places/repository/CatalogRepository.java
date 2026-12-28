@@ -49,6 +49,7 @@ public class CatalogRepository {
             row.put("tag_ids", new ArrayList<UUID>());
             row.put("amenity_ids", new ArrayList<UUID>());
             row.put("opening_hours", new ArrayList<Map<String,Object>>());
+            row.put("media", new ArrayList<Map<String,Object>>());
             row.put("media_keys", new ArrayList<String>());
             row.put("destination_ids", new ArrayList<UUID>());
             UUID placeId = (UUID) row.get("place_id");
@@ -60,35 +61,43 @@ public class CatalogRepository {
         UUID[] placeIds = byId.keySet().toArray(UUID[]::new);
         for (var r : queryUuidArray(db, """
                 WITH target_places AS (SELECT unnest(?) AS place_id)
-                SELECT 1 AS k, c.place_id, c.category_id AS uid, NULL::text AS txt, 0 AS seq
+                SELECT 1 AS k, c.place_id, c.category_id AS uid
                 FROM catalog.place_categories c JOIN target_places t USING(place_id)
                 UNION ALL
-                SELECT 2 AS k, g.place_id, g.tag_id AS uid, NULL::text AS txt, 0 AS seq
+                SELECT 2 AS k, g.place_id, g.tag_id AS uid
                 FROM catalog.place_tags g JOIN target_places t USING(place_id)
                 UNION ALL
-                SELECT 3 AS k, a.place_id, a.amenity_id AS uid, NULL::text AS txt, 0 AS seq
+                SELECT 3 AS k, a.place_id, a.amenity_id AS uid
                 FROM catalog.place_amenities a JOIN target_places t USING(place_id)
-                UNION ALL
-                SELECT 4 AS k, p.place_id, NULL::uuid AS uid, m.object_key AS txt, COALESCE(p.sort_order, 0) AS seq
-                FROM catalog.place_media p
-                JOIN target_places t USING(place_id)
-                JOIN catalog.media_assets m USING(media_id)
-                WHERE m.moderation_status='APPROVED' AND m.object_key NOT LIKE 'private/%'
-                ORDER BY k, place_id, seq, uid
+                ORDER BY k, place_id, uid
                 """, placeIds)) {
             int kind = ((Number) r.get("k")).intValue();
             Map<String,Object> target = byId.get((UUID) r.get("place_id"));
-            if (kind == 4) {
-                @SuppressWarnings("unchecked") var list = (List<String>) target.get("media_keys");
-                list.add((String) r.get("txt"));
-            } else {
-                String field = switch (kind) {
-                    case 1 -> "category_ids";
-                    case 2 -> "tag_ids";
-                    default -> "amenity_ids";
-                };
-                @SuppressWarnings("unchecked") var list = (List<UUID>) target.get(field);
-                list.add((UUID) r.get("uid"));
+            String field = switch (kind) {
+                case 1 -> "category_ids";
+                case 2 -> "tag_ids";
+                default -> "amenity_ids";
+            };
+            @SuppressWarnings("unchecked") var list = (List<UUID>) target.get(field);
+            list.add((UUID) r.get("uid"));
+        }
+        for (var r : queryUuidArray(db, """
+                SELECT pm.place_id, m.media_id, m.object_key, m.author, m.license, m.source_page_url, pm.alt_text, pm.sort_order
+                FROM catalog.place_media pm
+                JOIN catalog.media_assets m USING(media_id)
+                WHERE pm.place_id = ANY(?)
+                  AND m.moderation_status='APPROVED'
+                  AND m.object_key NOT LIKE 'private/%'
+                ORDER BY pm.place_id, pm.sort_order, m.media_id
+                """, placeIds)) {
+            UUID placeId = (UUID) r.remove("place_id");
+            Map<String,Object> target = byId.get(placeId);
+            @SuppressWarnings("unchecked") var mediaList = (List<Map<String,Object>>) target.get("media");
+            mediaList.add(r);
+            String key = Objects.toString(r.get("object_key"), "");
+            if (!key.startsWith("private/")) {
+                @SuppressWarnings("unchecked") var keyList = (List<String>) target.get("media_keys");
+                keyList.add(key);
             }
         }
         for (var r : queryUuidArray(db, "SELECT place_id, day_of_week weekday, to_char(open_time,'HH24:MI') open, to_char(close_time,'HH24:MI') close, end_day_offset=1 overnight FROM catalog.opening_hours WHERE place_id = ANY(?) ORDER BY place_id, day_of_week, open_time", placeIds)) {
@@ -140,7 +149,7 @@ public class CatalogRepository {
         var categoryIds=db.queryForList("SELECT category_id FROM catalog.place_categories WHERE place_id=? ORDER BY category_id",UUID.class,id);
         var amenityIds=db.queryForList("SELECT amenity_id FROM catalog.place_amenities WHERE place_id=? ORDER BY amenity_id",UUID.class,id);
         var hours=db.queryForList("SELECT * FROM catalog.opening_hours WHERE place_id=? ORDER BY day_of_week,open_time",id);
-        var media=db.queryForList("SELECT m.media_id,m.object_key,pm.alt_text,pm.sort_order FROM catalog.place_media pm JOIN catalog.media_assets m USING(media_id) WHERE pm.place_id=? AND m.moderation_status='APPROVED' ORDER BY sort_order",id);
+        var media=db.queryForList("SELECT m.media_id,m.object_key,m.author,m.license,m.source_page_url,pm.alt_text,pm.sort_order FROM catalog.place_media pm JOIN catalog.media_assets m USING(media_id) WHERE pm.place_id=? AND m.moderation_status='APPROVED' AND m.object_key NOT LIKE 'private/%' ORDER BY pm.sort_order,m.media_id",id);
         result.put("category_ids",categoryIds);
         result.put("categories",categoryIds.stream().map(cid->Map.<String,Object>of("category_id",cid)).toList());
         result.put("tag_ids",db.queryForList("SELECT tag_id FROM catalog.place_tags WHERE place_id=? ORDER BY tag_id",UUID.class,id));

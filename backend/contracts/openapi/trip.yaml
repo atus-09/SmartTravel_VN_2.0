@@ -10657,6 +10657,63 @@
                                   "null"
                                 ],
                                 "maxLength": 1024
+                              },
+                              "media": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "media_id": {
+                                      "type": "string",
+                                      "format": "uuid"
+                                    },
+                                    "object_key": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 1024
+                                    },
+                                    "author": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ],
+                                      "maxLength": 1024
+                                    },
+                                    "license": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ],
+                                      "maxLength": 128
+                                    },
+                                    "source_page_url": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ],
+                                      "maxLength": 1024
+                                    },
+                                    "alt_text": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ],
+                                      "maxLength": 1024
+                                    },
+                                    "sort_order": {
+                                      "type": [
+                                        "integer",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "media_id",
+                                    "object_key"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "maxItems": 100
                               }
                             },
                             "required": [
@@ -11587,6 +11644,63 @@
                             "null"
                           ],
                           "maxLength": 1024
+                        },
+                        "media": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "media_id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "object_key": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 1024
+                              },
+                              "author": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "maxLength": 1024
+                              },
+                              "license": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "maxLength": 128
+                              },
+                              "source_page_url": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "maxLength": 1024
+                              },
+                              "alt_text": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "maxLength": 1024
+                              },
+                              "sort_order": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "media_id",
+                              "object_key"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "maxItems": 100
                         }
                       },
                       "required": [
@@ -12544,6 +12658,63 @@
                             "null"
                           ],
                           "maxLength": 1024
+                        },
+                        "media": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "media_id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "object_key": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 1024
+                              },
+                              "author": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "maxLength": 1024
+                              },
+                              "license": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "maxLength": 128
+                              },
+                              "source_page_url": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "maxLength": 1024
+                              },
+                              "alt_text": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "maxLength": 1024
+                              },
+                              "sort_order": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "media_id",
+                              "object_key"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "maxItems": 100
                         }
                       },
                       "required": [
@@ -13458,6 +13629,63 @@
                             "null"
                           ],
                           "maxLength": 1024
+                        },
+                        "media": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "media_id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "object_key": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 1024
+                              },
+                              "author": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "maxLength": 1024
+                              },
+                              "license": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "maxLength": 128
+                              },
+                              "source_page_url": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "maxLength": 1024
+                              },
+                              "alt_text": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "maxLength": 1024
+                              },
+                              "sort_order": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "media_id",
+                              "object_key"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "maxItems": 100
                         }
                       },
                       "required": [

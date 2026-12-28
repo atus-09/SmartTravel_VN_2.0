@@ -150,6 +150,19 @@ const categoryIcon = (name: string) =>
 
 const EXPLORE_PAGE_STEP = 9;
 
+const LOCAL_CULTURAL_TAGS: ReadonlyArray<{
+  code: string;
+  vi: string;
+  en: string;
+  keywords: RegExp;
+}> = [
+  { code: 'di-tich', vi: 'Di tích lịch sử', en: 'Historic relic', keywords: /\b(di tich|bia|dinh|dai tuong niem|khu tuong niem|historic|relic|memorial)\b/ },
+  { code: 'lang-nghe', vi: 'Làng nghề truyền thống', en: 'Craft village', keywords: /\b(lang nghe|gom|dan lat|thu cong|craft|pottery)\b/ },
+  { code: 'am-thuc-dia-phuong', vi: 'Ẩm thực địa phương', en: 'Local cuisine', keywords: /\b(dac san|am thuc|quan|pho|bun|banh|local food|cuisine)\b/ },
+  { code: 'chua-dinh', vi: 'Chùa & đình cổ', en: 'Pagodas & communal houses', keywords: /\b(chua|dinh|mieu|den|pagoda|temple|communal)\b/ },
+  { code: 'trai-nghiem-dia-phuong', vi: 'Trải nghiệm địa phương', en: 'Local experience', keywords: /\b(trai nghiem|cho dem|sinh thai|workshop|vuon|experience|night market)\b/ },
+];
+
 interface MergedExploreCatalog {
   places: Resource[];
   categories: Resource[];
@@ -188,6 +201,8 @@ export function ExploreSection({
   const appliedFilters = useRef<Record<string, string>>(sanitizeExploreFiltersForRequest(initialUrlState.current.filters));
   const [destinationsList, setDestinationsList] = useState<Resource[]>([]);
   const [geographicUnits, setGeographicUnits] = useState<Resource[]>([]);
+  const [tags, setTags] = useState<Resource[]>([]);
+  const [localTagCode, setLocalTagCode] = useState('');
   const [taxonomyLoaded, setTaxonomyLoaded] = useState(false);
   const [nearbyFilter, setNearbyFilter] = useState<NearbyBrowserFilter | null>(null);
   const [nearbyRadiusKm, setNearbyRadiusKm] = useState(5);
@@ -271,7 +286,7 @@ export function ExploreSection({
           setError(false);
           return page;
         });
-        const taxonomy = (kind: 'categories' | 'destinations' | 'geographic-units', update: (rows: Resource[]) => void) =>
+        const taxonomy = (kind: 'categories' | 'destinations' | 'geographic-units' | 'tags', update: (rows: Resource[]) => void) =>
           cachedTaxonomy(travel, kind, { force: forceRefresh }).then(rows => {
             if (id === requestId.current) update(rows);
             return rows;
@@ -282,6 +297,7 @@ export function ExploreSection({
           taxonomy('categories', setCategories),
           taxonomy('destinations', setDestinationsList),
           taxonomy('geographic-units', setGeographicUnits),
+          taxonomy('tags', setTags),
         ]);
         if (id === requestId.current) setTaxonomyLoaded(true);
         if (id !== requestId.current) return;
@@ -380,6 +396,7 @@ export function ExploreSection({
           cachedTaxonomy(travel, 'categories').then(rows => { if (id === requestId.current) setCategories(rows); }).catch(() => {}),
           cachedTaxonomy(travel, 'destinations').then(rows => { if (id === requestId.current) setDestinationsList(rows); }).catch(() => {}),
           cachedTaxonomy(travel, 'geographic-units').then(rows => { if (id === requestId.current) setGeographicUnits(rows); }).catch(() => {}),
+          cachedTaxonomy(travel, 'tags').then(rows => { if (id === requestId.current) setTags(rows); }).catch(() => {}),
         ]).finally(() => {
           if (id === requestId.current) setTaxonomyLoaded(true);
         });
@@ -528,6 +545,7 @@ export function ExploreSection({
     setQuery('');
     setAppliedQuery('');
     setCategory('');
+    setLocalTagCode('');
     setFilters({});
     setNearbyFilter(null);
     setNearbyError('');
@@ -720,7 +738,7 @@ export function ExploreSection({
 
   const areaPlaces = (masterCatalog.current?.places ?? catalogPlaces).filter(p => !isFixture(p));
   const baseDestinations = places.filter(p => !isFixture(p));
-  const destinations = nearbyFilter
+  const nearbyDestinations = nearbyFilter
     ? baseDestinations.filter(p => {
         const plat = Number(p.latitude);
         const plon = Number(p.longitude);
@@ -728,6 +746,23 @@ export function ExploreSection({
         return haversineDistanceKm(nearbyFilter.latitude, nearbyFilter.longitude, plat, plon) <= nearbyFilter.radiusKm;
       })
     : baseDestinations;
+  const activeLocalSpec = LOCAL_CULTURAL_TAGS.find(item => item.code === localTagCode) ?? null;
+  const activeLocalTagId = activeLocalSpec
+    ? String(tags.find(t => String(t.code ?? '').toLowerCase() === activeLocalSpec.code)?.id ?? tags.find(t => String(t.code ?? '').toLowerCase() === activeLocalSpec.code)?.tag_id ?? '')
+    : '';
+  const destinations = activeLocalSpec
+    ? nearbyDestinations.filter(p => {
+        if (activeLocalTagId && Array.isArray(p.tag_ids) && p.tag_ids.map(String).includes(activeLocalTagId)) {
+          return true;
+        }
+        const hay = `${p.name ?? ''} ${p.name_vi ?? ''} ${p.name_en ?? ''} ${p.description ?? ''}`
+          .toLocaleLowerCase('vi')
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/đ/g, 'd');
+        return activeLocalSpec.keywords.test(hay);
+      })
+    : nearbyDestinations;
   const fixtures = places.filter(isFixture);
   const visible = destinations.slice(0, visibleCount);
   const cleanCategories = categories.filter(c => c.name && (c.category_id ?? c.id) && !isTestCategory(c));
@@ -1023,6 +1058,61 @@ export function ExploreSection({
             )}
           </div>
         )}
+
+        <div
+          data-testid="explore-local-tourism"
+          className="flex flex-col gap-2.5 rounded-[16px] border border-[var(--color-border)] bg-[var(--color-surface)] p-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="m-0 text-[16px] font-bold text-[var(--color-heading)]">
+              {text('Du lịch địa phương', 'Local tourism')}
+            </h3>
+            <span data-testid="explore-osm-attribution" className="text-[12px] text-[var(--color-text-secondary)]">
+              {text('Dữ liệu nền:', 'Base data:')}{' '}
+              <a
+                href="https://www.openstreetmap.org/copyright"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[var(--color-link)] underline"
+              >
+                OpenStreetMap (ODbL)
+              </a>
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label={text('Nhãn văn hóa địa phương', 'Local cultural tags')}>
+            <Button
+              type="button"
+              variant={!localTagCode ? 'secondary' : 'outline'}
+              size="sm"
+              aria-pressed={!localTagCode}
+              onClick={() => {
+                setLocalTagCode('');
+                setVisibleCount(EXPLORE_PAGE_STEP);
+              }}
+            >
+              {text('Tất cả', 'All')}
+            </Button>
+            {LOCAL_CULTURAL_TAGS.map(chip => {
+              const active = localTagCode === chip.code;
+              return (
+                <Button
+                  key={chip.code}
+                  type="button"
+                  variant={active ? 'secondary' : 'outline'}
+                  size="sm"
+                  data-local-tag={chip.code}
+                  aria-pressed={active}
+                  onClick={() => {
+                    setLocalTagCode(active ? '' : chip.code);
+                    setVisibleCount(EXPLORE_PAGE_STEP);
+                  }}
+                >
+                  {text(chip.vi, chip.en)}
+                </Button>
+              );
+            })}
+          </div>
+        </div>
 
         {previewGeneratedAt && (
           <p

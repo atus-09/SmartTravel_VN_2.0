@@ -285,6 +285,8 @@
       "catalog_api_v1_admin_offerings_delete",
       "public_offerings",
       "placeOfferings",
+      "listPlaceSourceRefs",
+      "upsertPlaceSourceRef",
       "catalog_api_v1_businesses_list",
       "catalog_api_v1_businesses_create",
       "catalog_api_v1_businesses_get",

@@ -33,14 +33,32 @@ public class MediaRepository {
             UUID actor,
             String sanitizerVersion,
             Instant sanitizedAt) {
+        return create(id, key, checksum, mime, size, actor, sanitizerVersion, sanitizedAt, null, null, null);
+    }
+
+    @Transactional
+    public Map<String, Object> create(
+            UUID id,
+            String key,
+            String checksum,
+            String mime,
+            long size,
+            UUID actor,
+            String sanitizerVersion,
+            Instant sanitizedAt,
+            String author,
+            String license,
+            String sourcePageUrl) {
         vn.smarttravel.catalog.infrastructure.persistence.repository.UserMutationFence.acquire(db, actor);
         db.update("""
                 INSERT INTO catalog.media_assets(
-                  media_id, object_key, checksum, mime_type, byte_size, created_by, sanitizer_version, sanitized_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                  media_id, object_key, checksum, mime_type, byte_size, created_by, sanitizer_version, sanitized_at,
+                  author, license, source_page_url
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 id, key, checksum, mime, size, actor,
-                sanitizerVersion, sanitizedAt == null ? null : Timestamp.from(sanitizedAt));
+                sanitizerVersion, sanitizedAt == null ? null : Timestamp.from(sanitizedAt),
+                author, license, sourcePageUrl);
         return get(id, false);
     }
 

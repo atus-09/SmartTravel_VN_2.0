@@ -30,8 +30,11 @@ public class MediaController {
     Object userUpload(
             @AuthenticationPrincipal Jwt jwt,
             @RequestParam("file") MultipartFile file,
-            @RequestParam(value = "place_id", required = false) UUID placeId) throws java.io.IOException {
-        return service.upload(file.getBytes(), file.getContentType(), UUID.fromString(jwt.getSubject()), false, placeId);
+            @RequestParam(value = "place_id", required = false) UUID placeId,
+            @RequestParam(value = "author", required = false) String author,
+            @RequestParam(value = "license", required = false) String license,
+            @RequestParam(value = "source_page_url", required = false) String sourcePageUrl) throws java.io.IOException {
+        return service.upload(file.getBytes(), file.getContentType(), UUID.fromString(jwt.getSubject()), false, placeId, author, license, sourcePageUrl);
     }
 
     @PostMapping(value = "/api/v1/admin/media", consumes = "multipart/form-data")
@@ -39,9 +42,12 @@ public class MediaController {
     Object upload(
             @AuthenticationPrincipal Jwt jwt,
             @RequestParam("file") MultipartFile file,
-            @RequestParam(value = "place_id", required = false) UUID placeId) throws java.io.IOException {
+            @RequestParam(value = "place_id", required = false) UUID placeId,
+            @RequestParam(value = "author", required = false) String author,
+            @RequestParam(value = "license", required = false) String license,
+            @RequestParam(value = "source_page_url", required = false) String sourcePageUrl) throws java.io.IOException {
         UUID actor = admin(jwt);
-        return service.upload(file.getBytes(), file.getContentType(), actor, false, placeId);
+        return service.upload(file.getBytes(), file.getContentType(), actor, false, placeId, author, license, sourcePageUrl);
     }
 
     @PostMapping("/api/v1/admin/media/{id}/review")

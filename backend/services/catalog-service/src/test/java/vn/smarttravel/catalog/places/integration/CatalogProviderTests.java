@@ -34,7 +34,8 @@ class CatalogProviderTests {
         if(body!=null)request.contentType("application/json").content(JSON.writeValueAsBytes(body));if(version!=null)request.header("If-Match",version);if(method.equals("POST"))request.header("Idempotency-Key",UUID.randomUUID().toString());
         var response=mvc.perform(request).andReturn().getResponse();assertThat(response.getStatus()).as(method+" "+path+" "+response.getContentAsString()).isEqualTo(expected);if(expected==204)assertThat(response.getContentAsString()).isEmpty();
         var result=expected==204?JSON.createObjectNode():JSON.readTree(response.getContentAsString());var contract=JSON.readTree(Files.readString(Path.of("../../contracts/openapi/catalog.yaml")));
-        for(var it=contract.path("paths").fields();it.hasNext();){var entry=it.next();if(path.matches(entry.getKey().replaceAll("\\{[^}]+}","[^/]+"))&&entry.getValue().has(method.toLowerCase())){seen.add(entry.getValue().path(method.toLowerCase()).path("operationId").asText());var schema=entry.getValue().path(method.toLowerCase()).path("responses").path(""+expected).path("content").path("application/json").path("schema");if(!schema.isMissingNode())assertThat(JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012).getSchema(schema).validate(result)).as("frozen provider "+path).isEmpty();}}
+        String cleanPath=path.split("\\?",2)[0];
+        for(var it=contract.path("paths").fields();it.hasNext();){var entry=it.next();if(cleanPath.matches(entry.getKey().replaceAll("\\{[^}]+}","[^/]+"))&&entry.getValue().has(method.toLowerCase())){seen.add(entry.getValue().path(method.toLowerCase()).path("operationId").asText());var schema=entry.getValue().path(method.toLowerCase()).path("responses").path(""+expected).path("content").path("application/json").path("schema");if(!schema.isMissingNode())assertThat(JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012).getSchema(schema).validate(result)).as("frozen provider "+path).isEmpty();}}
         return result;
     }
     @Test void allSixtySixFrozenOperationsReturnValidatedProviderResponses()throws Exception{
@@ -52,6 +53,11 @@ class CatalogProviderTests {
         http("PATCH",admin,Map.of("name","Updated licensed place"),200,1L);http("PUT",admin+"/status",Map.of("status","PUBLISHED"),200,2L);http("GET","/api/v1/places",null,200,null);
         var publicPlaceRes=http("GET","/api/v1/places/"+place,null,200,null);
         assertThat(publicPlaceRes.has("price_source_note")).isFalse();
+        assertThat(publicPlaceRes.has("media")).isTrue();
+        var refCreated=http("POST","/api/v1/admin/place-source-refs",Map.of("source","geofabrik-osm","external_id","osm:node:9990001","place_id",place,"batch_id","p5-provider"),201,null);
+        assertThat(refCreated.path("external_id").asText()).isEqualTo("osm:node:9990001");
+        var refList=http("GET","/api/v1/admin/place-source-refs?source=geofabrik-osm&externalId=osm:node:9990001",null,200,null);
+        assertThat(refList.path("items")).hasSize(1);
         for(String route:List.of("batch","validate"))http("POST","/internal/v1/places/"+route,Map.of("ids",List.of(place)),200,null);http("GET","/internal/v1/places/snapshot",null,200,null);http("POST","/internal/v1/places/candidates",Map.of("name","Updated licensed place","latitude",10.76,"longitude",106.66),200,null);
         String offering=http("POST","/api/v1/admin/offerings",Map.of("place_id",place,"type","SERVICE","name","Fixture offering","price",0,"price_source_note","offer-note","currency","VND"),201,null).path("offering_id").asText();String offer="/api/v1/admin/offerings/"+offering;
         http("GET","/api/v1/admin/offerings",null,200,null);
