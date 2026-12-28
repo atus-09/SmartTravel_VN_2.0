@@ -7,7 +7,7 @@ CloudAMQP shared-vhost topology when `CLOUDAMQP_URL` is configured, and creates/
 
 Usage:
   python backend/platform/azure/deploy_b1.py --check
-  python backend/platform/azure/deploy_b1.py --apply [--image-owner 24521914-ux] [--image-tag azure-b1]
+  python backend/platform/azure/deploy_b1.py --apply [--image-owner atus-09] [--image-tag azure-b1]
   python backend/platform/azure/deploy_b1.py --init-cloudamqp
 """
 from __future__ import annotations
@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_RG = "rg-smarttravel-b1"
 DEFAULT_ENV = "cae-smarttravel-b1"
 DEFAULT_LOC = "malaysiawest"
-DEFAULT_IMAGE_OWNER = "24521914-ux"
+DEFAULT_IMAGE_OWNER = "atus-09"
 DEFAULT_IMAGE_TAG = "azure-b1"
 
 SERVICE_PORTS = {

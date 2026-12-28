@@ -6,7 +6,7 @@ import ts from 'typescript';
 // Use exactly the browser allowlist and age validation during export.
 const source = await readFile(new URL('../src/features/places/publicPreview.ts', import.meta.url), 'utf8');
 const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } }).outputText;
-export const { publicPlace, validatePreview, PREVIEW_MAX_BYTES } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`);
+export const { publicPlace, validatePreview, PREVIEW_MAX_BYTES, createSnapshot, validateSnapshot } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`);
 export const API_URL = 'https://smarttravel-vn.pages.dev/api/catalog/api/v1/places?limit=12';
 export const FALLBACK_URL = 'https://smarttravel-vn.pages.dev/data/b2/places-preview.json';
 
@@ -64,6 +64,39 @@ export async function buildPreview({ fetcher = fetch, output = resolve(dirname(f
   return preview;
 }
 
+const CATALOG_API = 'https://smarttravel-vn.pages.dev/api/catalog/api/v1';
+export const SNAPSHOT_FALLBACK_URL = 'https://smarttravel-vn.pages.dev/data/b2/catalog-snapshot.json';
+
+/** Full public catalog for the suggestions page. Optional: a failure never blocks a deployment. */
+export async function buildSnapshot({ fetcher = fetch, output = resolve(dirname(fileURLToPath(import.meta.url)), '../public/data/b2/catalog-snapshot.json') } = {}) {
+  let snapshot = null;
+  try {
+    const places = [];
+    let cursor = null;
+    for (let page = 0; page < 5; page++) {
+      const body = await getJson(`${CATALOG_API}/places?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`, fetcher);
+      places.push(...body.items);
+      cursor = body.next_cursor;
+      if (!cursor) break;
+    }
+    snapshot = createSnapshot(places, (await getJson(`${CATALOG_API}/categories?limit=100`, fetcher)).items);
+  } catch { /* Use the deployed snapshot below. */ }
+  if (!snapshot) {
+    try { snapshot = validateSnapshot(await getJson(SNAPSHOT_FALLBACK_URL, fetcher)); } catch { /* None deployed yet. */ }
+  }
+  if (!snapshot) {
+    await unlink(output).catch(() => {});
+    console.warn('Catalog snapshot unavailable, suggestions will rely on the API.');
+    return null;
+  }
+  await mkdir(dirname(output), { recursive: true });
+  await writeFile(`${output}.tmp`, `${JSON.stringify(snapshot)}\n`, 'utf8');
+  await rename(`${output}.tmp`, output);
+  console.log(`Catalog snapshot ready, ${snapshot.items.length} places, generated ${snapshot.generatedAt}`);
+  return snapshot;
+}
+
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   await buildPreview({ allowApiOnly: process.env.B2_ALLOW_API_ONLY === 'true' });
+  await buildSnapshot();
 }

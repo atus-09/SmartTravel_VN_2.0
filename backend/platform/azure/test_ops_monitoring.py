@@ -298,7 +298,7 @@ class OpsMonitorTests(unittest.TestCase):
                 "subscriptionId": "sub-1",
                 "subscriptionName": "Azure for Students",
                 "resourceGroup": "rg-smarttravel-b1",
-                "githubRepo": "24521914-ux/SmartTravel_VN_2.0",
+                "githubRepo": "atus-09/SmartTravel_VN_2.0",
                 "elapsedMs": 420,
             },
             "links": {"publicSite": "https://smarttravel-vn.pages.dev"},
@@ -342,7 +342,7 @@ class OpsMonitorTests(unittest.TestCase):
             "rg": "rg-smarttravel-b1",
             "law": "law-smarttravel-b1",
             "budget": "budget-smarttravel-b1",
-            "github_repo": "24521914-ux/SmartTravel_VN_2.0",
+            "github_repo": "atus-09/SmartTravel_VN_2.0",
             "public_site": "https://smarttravel-vn.pages.dev",
             "env_file": HERE / "nonexistent.env",
         }

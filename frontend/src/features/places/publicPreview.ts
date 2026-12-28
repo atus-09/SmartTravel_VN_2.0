@@ -1,6 +1,7 @@
 import type { Resource } from '../../shared/api';
 
-export const PREVIEW_TTL = 24 * 60 * 60 * 1000;
+/** Saved places stay useful for days; the UI always labels them with their date. */
+export const PREVIEW_TTL = 7 * 24 * 60 * 60 * 1000;
 export const PREVIEW_MAX_BYTES = 150 * 1024;
 const CACHE_MAX_BYTES = 5 * 1024 * 1024;
 const CACHE_MAX_KEYS = 100;
@@ -45,6 +46,72 @@ export function validatePreview(value: unknown, now = Date.now()): PublicPreview
   const items = row.items.map(publicPlace);
   if (items.some(item => !item) || new Set(items.map(item => item!.id)).size !== items.length) return null;
   return { schemaVersion: 1, generatedAt: row.generatedAt, locale: row.locale, items: items as Resource[] };
+}
+
+export const SNAPSHOT_MAX_BYTES = 512 * 1024;
+export const SNAPSHOT_MAX_ITEMS = 500;
+export interface CatalogSnapshot { schemaVersion: 1; generatedAt: string; items: Resource[]; categories: Resource[] }
+
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** The card allowlist plus the public facts that nearby ranking needs. */
+export function snapshotPlace(value: unknown): Resource | null {
+  const out = publicPlace(value);
+  if (!out) return null;
+  const row = value as Resource;
+  if (typeof row.address === 'string' && !row.address.includes('@')) out.address = row.address.slice(0, 250);
+  for (const key of ['category_ids', 'destination_ids']) {
+    if (Array.isArray(row[key])) out[key] = (row[key] as unknown[]).filter(id => typeof id === 'string' && UUID.test(id)).slice(0, 20);
+  }
+  for (const key of ['rating_avg', 'review_count', 'price_min', 'price_max']) {
+    if (typeof row[key] === 'number' && Number.isFinite(row[key]) && (row[key] as number) >= 0) out[key] = row[key];
+  }
+  for (const key of ['price_unit', 'price_status', 'currency']) {
+    if (typeof row[key] === 'string' && /^[A-Z_]{1,16}$/.test(row[key] as string)) out[key] = row[key];
+  }
+  return out;
+}
+
+function snapshotCategory(value: unknown): Resource | null {
+  if (!value || typeof value !== 'object') return null;
+  const row = value as Resource;
+  const id = row.category_id ?? row.id;
+  if (typeof id !== 'string' || !UUID.test(id) || typeof row.name !== 'string' || !row.name.trim() || row.active === false) return null;
+  const out: Resource = { id, category_id: id, name: row.name.slice(0, 250) };
+  for (const key of ['code', 'name_vi', 'name_en']) if (typeof row[key] === 'string') out[key] = String(row[key]).slice(0, 250);
+  return out;
+}
+
+export function validateSnapshot(value: unknown, now = Date.now()): CatalogSnapshot | null {
+  if (!value || typeof value !== 'object') return null;
+  const row = value as CatalogSnapshot;
+  const age = now - Date.parse(row.generatedAt);
+  if (row.schemaVersion !== 1 || !Number.isFinite(age) || age < -60_000 || age > PREVIEW_TTL ||
+      !Array.isArray(row.items) || !row.items.length || row.items.length > SNAPSHOT_MAX_ITEMS || !Array.isArray(row.categories)) return null;
+  const items = row.items.map(snapshotPlace);
+  const categories = row.categories.map(snapshotCategory);
+  if (items.some(item => !item) || categories.some(item => !item) || new Set(items.map(item => item!.id)).size !== items.length) return null;
+  return { schemaVersion: 1, generatedAt: row.generatedAt, items: items as Resource[], categories: categories as Resource[] };
+}
+
+export function createSnapshot(places: unknown[], categories: unknown[], now = Date.now()): CatalogSnapshot | null {
+  const unique = new Map(places.map(snapshotPlace).filter(item => item !== null).map(item => [item.id, item]));
+  const snapshot = validateSnapshot({
+    schemaVersion: 1, generatedAt: new Date(now).toISOString(),
+    items: [...unique.values()].slice(0, SNAPSHOT_MAX_ITEMS), categories: categories.map(snapshotCategory).filter(Boolean),
+  }, now);
+  return snapshot && new TextEncoder().encode(JSON.stringify(snapshot)).byteLength <= SNAPSHOT_MAX_BYTES ? snapshot : null;
+}
+
+/** Static file on the CDN, so it is available while the API is asleep or down. */
+export async function fetchCatalogSnapshot(): Promise<CatalogSnapshot | null> {
+  try {
+    const response = await fetch('/data/b2/catalog-snapshot.json', { credentials: 'omit', signal: AbortSignal.timeout(8000) });
+    if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) return null;
+    const body = await response.text();
+    if (new TextEncoder().encode(body).byteLength > SNAPSHOT_MAX_BYTES) return null;
+    return validateSnapshot(JSON.parse(body));
+  } catch { return null; }
 }
 
 function openCache(): Promise<IDBDatabase> {

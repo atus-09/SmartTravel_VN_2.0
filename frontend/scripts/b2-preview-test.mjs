@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ts from 'typescript';
-import { buildPreview, createPreview, publicPlace, validatePreview, API_URL, FALLBACK_URL } from './build-catalog-preview.mjs';
+import { buildPreview, buildSnapshot, createPreview, createSnapshot, publicPlace, validatePreview, validateSnapshot, API_URL, FALLBACK_URL, SNAPSHOT_FALLBACK_URL } from './build-catalog-preview.mjs';
 
 const row = { place_id: 'landmark-1', name: 'Hoi An Ancient Town', name_en: 'Hoi An', email: 'private@example.com', owner_id: 'private-owner', token: 'secret', description: 'private text', status: 'APPROVED', latitude: 15.88, longitude: 108.33, image_url: 'https://res.cloudinary.com/example/image/upload/landmark.webp' };
 const json = value => new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } });
@@ -58,7 +58,7 @@ test('schema enforces real cards, byte bound, unique IDs, locale, expiry and fut
   const good = createPreview({ items: [row] }, now);
   assert.ok(validatePreview(good, now));
   for (const change of [
-    { generatedAt: new Date(now - 86400001).toISOString() }, { generatedAt: new Date(now + 120000).toISOString() },
+    { generatedAt: new Date(now - 7 * 86400000 - 1).toISOString() }, { generatedAt: new Date(now + 120000).toISOString() },
     { schemaVersion: 2 }, { locale: 'xx' }, { items: [] }, { items: [row, row] }, { extra: 'x'.repeat(154000) },
   ]) assert.equal(validatePreview({ ...good, ...change }, now), null);
   assert.equal(createPreview({ items: Array.from({length: 15}, (_, i) => ({ ...row, place_id: `place-${i}` })) }).items.length, 12);
@@ -91,6 +91,38 @@ test('API failure retains only a recent validated deployment snapshot, preservin
     const fetcher = async () => new Response('missing', { status: 404 });
     await assert.rejects(buildPreview({ output, fetcher }), /Build stopped/);
     assert.equal(await buildPreview({ output, fetcher, allowApiOnly: true }), null);
+    await assert.rejects(readFile(output), /ENOENT/);
+  } finally { await rm(directory, { recursive: true }); }
+});
+
+const category = { id: '20000000-0000-0000-0000-000000000001', name: 'Attraction', code: 'attraction', active: true, version: 3 };
+const full = { ...row, category_ids: [category.id, 'bad'], rating_avg: 4.5, review_count: 9, price_min: 10000, price_unit: 'PER_PERSON', address: '1 Tran Phu' };
+
+test('catalog snapshot keeps ranking facts and strips everything else', () => {
+  const now = Date.now();
+  const snapshot = createSnapshot([full, full, { ...full, place_id: 'draft', status: 'DRAFT' }], [category, { ...category, active: false }], now);
+  assert.equal(snapshot.items.length, 1);
+  assert.deepEqual(snapshot.items[0].category_ids, [category.id]);
+  assert.equal(snapshot.items[0].rating_avg, 4.5);
+  assert.equal(snapshot.categories.length, 1);
+  assert.ok(!/private|secret|owner|description/.test(JSON.stringify(snapshot)));
+  assert.ok(validateSnapshot(snapshot, now + 6 * 86400000));
+  assert.equal(validateSnapshot(snapshot, now + 7 * 86400000 + 1), null);
+});
+
+test('snapshot export pages through the catalog, then falls back, and never fails the build', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'b2-snapshot-'));
+  try {
+    const output = join(directory, 'snapshot.json');
+    const live = await buildSnapshot({ output, fetcher: async url => json(
+      url.includes('/categories') ? { items: [category] }
+        : url.includes('cursor=next') ? { items: [{ ...full, place_id: 'landmark-2' }], next_cursor: null }
+          : { items: [full], next_cursor: 'next' }) });
+    assert.deepEqual(live.items.map(item => item.id), ['landmark-1', 'landmark-2']);
+    const denied = () => new Response('denied', { status: 403 });
+    const kept = await buildSnapshot({ output, fetcher: async url => url === SNAPSHOT_FALLBACK_URL ? json(live) : denied() });
+    assert.equal(kept.generatedAt, live.generatedAt);
+    assert.equal(await buildSnapshot({ output, fetcher: async () => denied() }), null);
     await assert.rejects(readFile(output), /ENOENT/);
   } finally { await rm(directory, { recursive: true }); }
 });

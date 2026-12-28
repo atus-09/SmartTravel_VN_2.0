@@ -37,7 +37,7 @@ test('cancellation during backoff prevents replay', async t => {
   const controller = new AbortController();
   const api = new ApiClient({ fetchImpl: async () => { calls++; throw new TypeError('offline'); } });
   const pending = assert.rejects(api.request('catalog', '/api/v1/places', { signal: controller.signal }));
-  await flush(); controller.abort(); await pending; t.mock.timers.tick(65000); assert.equal(calls, 1);
+  await flush(); controller.abort(); await pending; t.mock.timers.tick(90000); assert.equal(calls, 1);
   const { getEventListeners } = await import('node:events');
   assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
 });
@@ -53,13 +53,13 @@ test('writes, authenticated reads, 4xx, schema errors and explicit overrides hav
     await assert.rejects(api.request('catalog', '/api/v1/places', scenario.options)); assert.equal(calls, 1);
   }
 });
-test('Retry-After exceeding 65-second budget stops immediately', async () => {
+test('Retry-After exceeding 90-second budget stops immediately', async () => {
   let calls = 0;
-  const api = new ApiClient({ fetchImpl: async () => { calls++; return new Response('', { status: 503, headers: { 'Retry-After': '66' } }); } });
+  const api = new ApiClient({ fetchImpl: async () => { calls++; return new Response('', { status: 503, headers: { 'Retry-After': '91' } }); } });
   await assert.rejects(api.request('catalog', '/api/v1/places')); assert.equal(calls, 1);
 });
 
-test('cold request gets 45 seconds per attempt and cannot exceed 65 seconds total', async t => {
+test('cold request gets 45 seconds per attempt and cannot exceed 90 seconds total', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   let calls = 0;
   const api = new ApiClient({ fetchImpl: async (_url, options) => {
@@ -70,7 +70,20 @@ test('cold request gets 45 seconds per attempt and cannot exceed 65 seconds tota
   t.mock.timers.tick(44999); await flush(); assert.equal(calls, 1);
   t.mock.timers.tick(1); await flush();
   t.mock.timers.tick(1250); await flush(); assert.equal(calls, 2);
-  t.mock.timers.tick(18750); await pending; assert.equal(calls, 2);
+  t.mock.timers.tick(43750); await pending; assert.equal(calls, 2);
+});
+
+test('signed-in reads wait through a cold start in a single attempt', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  let calls = 0;
+  const api = new ApiClient({ fetchImpl: async (_url, options) => {
+    calls++;
+    return new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(new DOMException('timeout', 'AbortError')), { once: true }));
+  } });
+  let settled = false;
+  const pending = assert.rejects(api.request('trip', '/api/v1/trips'), error => error.body.code === 'CLIENT_TIMEOUT').then(() => { settled = true; });
+  t.mock.timers.tick(59_999); await flush(); assert.equal(settled, false);
+  t.mock.timers.tick(1); await pending; assert.equal(calls, 1);
 });
 
 test('login during anonymous backoff never attaches the new session token', async t => {
