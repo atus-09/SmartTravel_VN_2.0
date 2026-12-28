@@ -685,6 +685,82 @@ class CatalogDatabaseTests {
         )).isEqualTo(3);
     }
 
+    private Map<String,Object> verifiedPrice(int min,int max,String url){return new HashMap<>(Map.of("price_min",min,"price_max",max,"price_unit","PER_ITEM","price_status","VERIFIED","price_source_url",url,"price_verified_at","2026-12-20T00:00:00Z"));}
+    private Map<String,Object> verifiedOffering(UUID place,String name,int price,boolean primary){var body=verifiedPrice(price,price,"https://example.invalid/"+name);body.putAll(Map.of("place_id",place.toString(),"type","SERVICE","name",name,"status","PUBLISHED","currency","VND","is_primary",primary));return body;}
+    private long versionOf(UUID place){return ((Number)places.place(place,false).get("version")).longValue();}
+    private void assertPrice(UUID place,Integer min,Integer max,String status,String url){
+        var row=places.place(place,false);
+        assertThat(row.get("price_min")==null?null:((Number)row.get("price_min")).intValue()).isEqualTo(min);
+        assertThat(row.get("price_max")==null?null:((Number)row.get("price_max")).intValue()).isEqualTo(max);
+        assertThat(row.get("price_status")).isEqualTo(status);assertThat(row.get("price_source_url")).isEqualTo(url);
+        assertThat(row).doesNotContainKey("own_pricing");
+    }
+    private com.fasterxml.jackson.databind.JsonNode lastPricingItems(UUID place){
+        try{return new ObjectMapper().readTree(db.queryForObject("SELECT payload::text FROM catalog.outbox_events WHERE event_type='catalog.place.pricing.changed.v1' AND aggregate_id=? ORDER BY aggregate_version DESC LIMIT 1",String.class,place.toString())).path("payload").path("items");}
+        catch(com.fasterxml.jackson.core.JsonProcessingException ex){throw new IllegalStateException(ex);}
+    }
+
+    @Test void removingPrimaryOfferingRestoresOwnPlacePrice(){
+        var offerings=context.getBean(OfferingRepository.class);
+        UUID own=create("Own price place");places.update(own,1,Map.of("status","PUBLISHED"),USER);
+        places.update(own,2,verifiedPrice(50000,80000,"https://example.invalid/own"),USER);
+        UUID first=(UUID)offerings.create(verifiedOffering(own,"first",150000,true),USER).get("offering_id");
+        assertPrice(own,150000,150000,"VERIFIED","https://example.invalid/first");
+        // Editing another offering must not disturb the representative price; switching primary keeps the own price.
+        UUID second=(UUID)offerings.create(verifiedOffering(own,"second",300000,false),USER).get("offering_id");
+        assertPrice(own,150000,150000,"VERIFIED","https://example.invalid/first");
+        offerings.update(second,1,Map.of("is_primary",true));
+        assertPrice(own,300000,300000,"VERIFIED","https://example.invalid/second");
+        offerings.archive(second,2);
+        assertPrice(own,50000,80000,"VERIFIED","https://example.invalid/own");
+        offerings.archive(first,((Number)offerings.get(first,false).get("version")).longValue());
+        assertPrice(own,50000,80000,"VERIFIED","https://example.invalid/own");
+        assertThat(lastPricingItems(own)).hasSize(1);
+        assertThat(lastPricingItems(own).get(0).path("price_min").asInt()).isEqualTo(50000);
+
+        UUID none=create("No own price place");places.update(none,1,Map.of("status","PUBLISHED"),USER);
+        UUID only=(UUID)offerings.create(verifiedOffering(none,"only",150000,true),USER).get("offering_id");
+        offerings.archive(only,1);
+        assertPrice(none,null,null,"UNKNOWN",null);
+        assertThat(lastPricingItems(none)).isEmpty();
+        assertThat(places.search(Map.of("q","No own price place","priceMatch","OVERLAP","minPrice","100000","maxPrice","200000"))).isEmpty();
+    }
+
+    @Test void editingPlaceWhilePrimaryOfferingIsShownOnlyChangesOwnPrice(){
+        var offerings=context.getBean(OfferingRepository.class);
+        UUID id=create("Edited under primary");places.update(id,1,Map.of("status","PUBLISHED"),USER);
+        places.update(id,2,verifiedPrice(50000,80000,"https://example.invalid/own"),USER);
+        UUID offer=(UUID)offerings.create(verifiedOffering(id,"shown",150000,true),USER).get("offering_id");
+        // The admin form posts back the displayed price together with an unrelated edit.
+        var form=verifiedPrice(150000,150000,"https://example.invalid/shown");form.put("name","Edited under primary 2");
+        assertThat(places.update(id,versionOf(id),form,USER).get("name")).isEqualTo("Edited under primary 2");
+        assertPrice(id,150000,150000,"VERIFIED","https://example.invalid/shown");
+        places.update(id,versionOf(id),verifiedPrice(60000,90000,"https://example.invalid/own2"),USER);
+        assertPrice(id,150000,150000,"VERIFIED","https://example.invalid/shown");
+        offerings.archive(offer,1);
+        assertPrice(id,60000,90000,"VERIFIED","https://example.invalid/own2");
+    }
+
+    @Test void contributedAmountNeverInheritsVerification(){
+        UUID id=create("Contributed price place");places.updateAtPriority(id,1,Map.of("status","PUBLISHED"),USER,2);
+        places.updateAtPriority(id,2,verifiedPrice(50000,150000,"https://example.invalid/v"),USER,2);
+        places.updateAtPriority(id,3,Map.of("price",50000,"description","same amount"),USER,2);
+        assertPrice(id,50000,150000,"VERIFIED","https://example.invalid/v");
+        places.updateAtPriority(id,4,Map.of("price",200000),USER,2);
+        assertPrice(id,200000,null,"UNKNOWN",null);
+        assertThat(places.place(id,false).get("price_unit")).isNull();
+        assertThat(lastPricingItems(id)).isEmpty();
+        // Unverified leftovers must not block a later contribution either.
+        places.updateAtPriority(id,5,Map.of("price_min",10000,"price_max",20000),USER,2);
+        places.updateAtPriority(id,6,Map.of("price",30000),USER,2);
+        assertPrice(id,30000,null,"UNKNOWN",null);
+
+        // An admin verified the contributed amount: a new contribution may not silently replace it.
+        places.update(id,7,Map.of("price_status","VERIFIED","price_source_url","https://example.invalid/admin","price_verified_at","2026-12-20T00:00:00Z"),USER);
+        assertThatThrownBy(()->places.updateAtPriority(id,8,Map.of("price",70000),USER,2)).hasMessageContaining("PROTECTED_FIELD_CONFLICT");
+        assertPrice(id,30000,null,"VERIFIED","https://example.invalid/admin");
+    }
+
     @Test void v14PricingOverlapPrimaryNullClearValidationAndLegacyContribution() {
         var offerings = context.getBean(OfferingRepository.class);
         var nowIso = "2026-12-28T00:00:00Z";

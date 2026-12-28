@@ -10,7 +10,9 @@ import { useAuth } from '../../app/providers/AuthProvider';
 import { DestinationFilters, type NearbyBrowserFilter } from './DestinationFilters';
 import { useAppPreferences } from '../../app/providers/AppPreferences';
 import {
+  buildExploreApiFilters,
   buildExploreSearchParams,
+  hasExplorePriceFilter,
   haversineDistanceKm,
   readExploreFiltersFromSearch,
   sanitizeExploreFiltersForRequest,
@@ -165,6 +167,7 @@ export function ExploreSection({
   const { isAuthenticated } = useAuth();
   const { locale, text } = useAppPreferences();
   const [places, setPlaces] = useState<Resource[]>([]);
+  const [catalogPlaces, setCatalogPlaces] = useState<Resource[]>([]);
   const [activeSpot, setActiveSpot] = useState(0);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -235,7 +238,7 @@ export function ExploreSection({
       if (searchQuery) params.set('q', searchQuery);
       if (categoryId) params.set('categoryId', categoryId);
       if (nextCursor) params.set('cursor', nextCursor);
-      Object.entries(cleanApplied).forEach(([key, value]) => {
+      Object.entries(buildExploreApiFilters(cleanApplied)).forEach(([key, value]) => {
         if (value !== '') params.set(key, value);
       });
 
@@ -382,11 +385,24 @@ export function ExploreSection({
         });
       }
       if (!nextCursor && masterCatalog.current && !data.items.some(isSyntheticFixtureSuite)) {
-        const filtered = filterPlacesLocally(
+        let filtered = filterPlacesLocally(
           masterCatalog.current.places,
           { query: searchQuery, categoryId, filters: appliedFilters.current },
           masterCatalog.current.geographicUnits,
         );
+        if (hasExplorePriceFilter(cleanApplied)) {
+          // List rows only carry the representative price; the API also matches other offerings of a place.
+          let serverRows = data.items;
+          if (data.next_cursor) {
+            const allParams = new URLSearchParams(params);
+            allParams.delete('limit');
+            serverRows = (await travel.readAll('catalog', `/places?${allParams}`)).items;
+            if (id !== requestId.current || !masterCatalog.current) return;
+          }
+          const rowId = (row: Resource) => String(row.place_id ?? row.id);
+          const matchedIds = new Set([...filtered, ...serverRows].map(rowId));
+          filtered = masterCatalog.current.places.filter(row => matchedIds.has(rowId(row)));
+        }
         if (filtered.length > 0 || data.items.length === 0) {
           setPlaces(filtered);
           setCursor(null);
@@ -431,6 +447,24 @@ export function ExploreSection({
       requestId.current++;
     };
   }, [travel]);
+
+  // Area counts need the whole catalog: `places` only holds the current (possibly filtered) result.
+  const draftProvinceId = filters.geographicUnitId ?? '';
+  useEffect(() => {
+    if (!draftProvinceId || catalogPlaces.length > 0 || masterCatalog.current) return;
+    let active = true;
+    void cachedFirstPlacesPage(travel)
+      .then(firstPage => fetchAllRemainingPlaces(travel, firstPage))
+      .then(rows => {
+        if (active) setCatalogPlaces(rows);
+      })
+      .catch(() => {
+        // Areas stay selectable without counts when the catalog cannot be read.
+      });
+    return () => {
+      active = false;
+    };
+  }, [travel, draftProvinceId, catalogPlaces.length]);
 
   useEffect(() => {
     let active = true;
@@ -684,6 +718,7 @@ export function ExploreSection({
     );
   }
 
+  const areaPlaces = (masterCatalog.current?.places ?? catalogPlaces).filter(p => !isFixture(p));
   const baseDestinations = places.filter(p => !isFixture(p));
   const destinations = nearbyFilter
     ? baseDestinations.filter(p => {
@@ -787,6 +822,7 @@ export function ExploreSection({
                 destinations={cleanDestinations}
                 geographicUnits={cleanGeographicUnits}
                 places={baseDestinations}
+                areaPlaces={areaPlaces}
                 taxonomyLoaded={taxonomyLoaded}
                 nearbyFilter={nearbyFilter}
                 nearbyBusy={nearbyBusy}
