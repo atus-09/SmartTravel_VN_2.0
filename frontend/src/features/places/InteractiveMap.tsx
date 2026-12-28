@@ -181,6 +181,8 @@ export function InteractiveMap({
       if (bounds.isValid()) {
         instance.fitBounds(bounds, { padding: [36, 36], maxZoom: 13 });
       }
+    } else if (validPoints.length === 1) {
+      instance.setView([validPoints[0].latitude, validPoints[0].longitude], 14);
     }
 
     return () => {

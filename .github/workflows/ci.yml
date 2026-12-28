@@ -70,6 +70,7 @@ jobs:
           node scripts/browser-phase3-explore-pricing.mjs
           node scripts/browser-nearby-privacy.mjs
           node scripts/browser-progressive-ranking.mjs
+          node scripts/browser-phase4-recommendations.mjs
 
   gateway:
     needs: changes

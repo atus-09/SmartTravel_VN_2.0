@@ -1,7 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useAppPreferences } from '../../app/providers/AppPreferences';
 import type { Resource } from '../../shared/api';
+import {
+  buildAreasForProvince,
+  buildGeoUnitMap,
+  buildProvinceOptions,
+  findProvinceIdForUnit,
+  getGeoUnitId,
+  localizedLocationName,
+  type LocationRecord,
+} from '../../shared/location/locationSearch';
 import { FilterSheet } from '../../shared/patterns/FilterSheet';
+import { type PriceUnit } from '../../shared/pricing/priceOverlap';
 import { Badge, Button, FormField, Icon, Input, Label } from '../../shared/ui';
 import { Checkbox } from '../../shared/ui/Checkbox';
 import { RadioGroup, RadioGroupItem } from '../../shared/ui/RadioGroup';
@@ -16,7 +26,6 @@ import { Slider } from '../../shared/ui/Slider';
 import { searchAddress, type GeocodedPlace } from '../places/geocoding';
 import {
   BUDGET_TIER_OPTIONS,
-  COMPANION_OPTIONS,
   EXPERIENCE_OPTIONS,
   MIN_RATING_OPTIONS,
   RADIUS_OPTIONS_KM,
@@ -24,7 +33,6 @@ import {
   localizedName,
   normalizeText,
   type BudgetTier,
-  type CompanionType,
   type ExperienceKey,
   type LocationOption,
   type MinRatingOption,
@@ -38,18 +46,31 @@ const SLIDER_MAX_VND = 2_000_000;
 const SLIDER_STEP_VND = 50_000;
 const ANY_SENTINEL = '__ANY__';
 
+const PRICE_UNIT_CHOICES: ReadonlyArray<{ value: '' | PriceUnit; vi: string; en: string }> = [
+  { value: '', vi: 'Tất cả đơn vị', en: 'Any unit' },
+  { value: 'PER_ITEM', vi: 'Món (đ/món)', en: 'Per item' },
+  { value: 'PER_PERSON', vi: 'Người (đ/người)', en: 'Per person' },
+  { value: 'PER_TICKET', vi: 'Vé (đ/vé)', en: 'Per ticket' },
+  { value: 'PER_VISIT', vi: 'Lượt (đ/lượt)', en: 'Per visit' },
+  { value: 'PER_NIGHT', vi: 'Đêm (đ/đêm)', en: 'Per night' },
+];
+
 interface RecommendationFiltersProps {
   filters: RecommendationFilterState;
-  budgetBasis?: 'PER_PERSON' | 'PER_VISIT' | 'OFFERING';
-  onBudgetBasisChange?: (basis: 'PER_PERSON' | 'PER_VISIT' | 'OFFERING') => void;
   categories: Resource[];
+  geographicUnits: Resource[];
+  destinations: Resource[];
+  places: Resource[];
   locationOptions: LocationOption[];
   spaceReliability: SpaceReliability;
   showMap: boolean;
+  sort: string;
+  nearestBusy?: boolean;
   totalCount: number;
   catalogLoading?: boolean;
   catalogError?: string;
   onToggleMap: () => void;
+  onActivateNearest: () => void;
   onChange: (next: RecommendationFilterState) => void;
   onReset: () => void;
   onSearchSubmit?: () => void;
@@ -68,16 +89,20 @@ const DISTINCT_EXPERIENCE_LABELS: Record<ExperienceKey, { vi: string; en: string
 
 export function RecommendationFilters({
   filters,
-  budgetBasis = 'PER_PERSON',
-  onBudgetBasisChange,
   categories,
+  geographicUnits,
+  destinations,
+  places,
   locationOptions,
   spaceReliability,
   showMap,
+  sort,
+  nearestBusy = false,
   totalCount,
   catalogLoading = false,
   catalogError = '',
   onToggleMap,
+  onActivateNearest,
   onChange,
   onReset,
   onSearchSubmit,
@@ -92,25 +117,12 @@ export function RecommendationFilters({
     onExternalModalOpenChange?.(next);
   };
 
-  const [locationDropdownOpen, setLocationDropdownOpen] = useState(false);
-  const locationBoxRef = useRef<HTMLDivElement>(null);
-
   // Origin search state inside FilterSheet
   const [originQuery, setOriginQuery] = useState('');
   const [originSuggestions, setOriginSuggestions] = useState<GeocodedPlace[]>([]);
   const [originLoading, setOriginLoading] = useState(false);
   const [geoBusy, setGeoBusy] = useState(false);
   const [geoError, setGeoError] = useState('');
-
-  useEffect(() => {
-    const onDown = (event: MouseEvent) => {
-      if (locationBoxRef.current && !locationBoxRef.current.contains(event.target as Node)) {
-        setLocationDropdownOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
-  }, []);
 
   useEffect(() => {
     if (!modalOpen) return;
@@ -138,20 +150,39 @@ export function RecommendationFilters({
     };
   }, [originQuery, modalOpen]);
 
-  const filteredLocations = useMemo(() => {
-    const q = normalizeText(filters.locationQuery);
-    if (!q) return locationOptions.slice(0, 10);
-    return locationOptions.filter(opt => opt.searchText.includes(q)).slice(0, 10);
-  }, [filters.locationQuery, locationOptions]);
+  const geoRecords = geographicUnits as LocationRecord[];
+  const destRecords = destinations as LocationRecord[];
+  const placeRecords = places as LocationRecord[];
+
+  const unitMap = useMemo(() => buildGeoUnitMap(geoRecords), [geoRecords]);
+  const provinceOptions = useMemo(
+    () => buildProvinceOptions(geoRecords, locale),
+    [geoRecords, locale],
+  );
+
+  const selectedProvinceId = useMemo(() => {
+    if (filters.geographicUnitId) {
+      return findProvinceIdForUnit(filters.geographicUnitId, unitMap) || filters.geographicUnitId;
+    }
+    return '';
+  }, [filters.geographicUnitId, unitMap]);
+
+  const areaOptions = useMemo(
+    () =>
+      selectedProvinceId
+        ? buildAreasForProvince(selectedProvinceId, destRecords, geoRecords, placeRecords, locale)
+        : [],
+    [selectedProvinceId, destRecords, geoRecords, placeRecords, locale],
+  );
 
   const selectedLocationOption = useMemo(
     () =>
       locationOptions.find(
         opt =>
-          (opt.kind === 'geo' && opt.id === filters.geographicUnitId) ||
-          (opt.kind === 'destination' && opt.id === filters.destinationId),
+          (opt.kind === 'destination' && opt.id === filters.destinationId) ||
+          (opt.kind === 'geo' && opt.id === (selectedProvinceId || filters.geographicUnitId)),
       ) ?? null,
-    [locationOptions, filters.geographicUnitId, filters.destinationId],
+    [locationOptions, filters.destinationId, filters.geographicUnitId, selectedProvinceId],
   );
 
   // Deduplicate categories by normalized label so no duplicates appear
@@ -184,7 +215,8 @@ export function RecommendationFilters({
     let count = 0;
     if (filters.categoryId) count += 1;
     count += filters.experiences.length;
-    if (filters.minPrice || filters.maxPrice) count += 1;
+    if (filters.freeOnly || filters.minPrice || filters.maxPrice || filters.priceUnit) count += 1;
+    if (filters.includeUnknownPrice) count += 1;
     if (filters.spaceType && spaceReliability.trusted) count += 1;
     if (filters.minRating) count += 1;
     if (filters.origin) count += 1;
@@ -208,40 +240,79 @@ export function RecommendationFilters({
     });
   };
 
-  const selectLocation = (opt: LocationOption) => {
-    onChange({
-      ...filters,
-      locationQuery: opt.label,
-      geographicUnitId: opt.kind === 'geo' ? opt.id : '',
-      destinationId: opt.kind === 'destination' ? opt.id : '',
-    });
-    setLocationDropdownOpen(false);
-  };
-
-  const clearLocation = () => {
+  const handleProvinceChange = (raw: string) => {
+    const nextProv = raw === ANY_SENTINEL ? '' : raw;
     onChange({
       ...filters,
       locationQuery: '',
-      geographicUnitId: '',
+      geographicUnitId: nextProv,
       destinationId: '',
+    });
+  };
+
+  const handleAreaChange = (raw: string) => {
+    const nextArea = raw === ANY_SENTINEL ? '' : raw;
+    onChange({
+      ...filters,
+      locationQuery: '',
+      geographicUnitId: selectedProvinceId,
+      destinationId: nextArea,
+    });
+  };
+
+  const handleBudgetTierChange = (raw: string) => {
+    const nextTier = (raw === ANY_SENTINEL ? '' : raw) as BudgetTier;
+    if (nextTier === 'FREE') {
+      onChange({
+        ...filters,
+        budgetTier: 'FREE',
+        freeOnly: true,
+        minPrice: '',
+        maxPrice: '',
+      });
+      return;
+    }
+    if (nextTier === 'BUDGET') {
+      onChange({
+        ...filters,
+        budgetTier: 'BUDGET',
+        freeOnly: false,
+        minPrice: '0',
+        maxPrice: '100000',
+      });
+      return;
+    }
+    if (nextTier === 'MID') {
+      onChange({
+        ...filters,
+        budgetTier: 'MID',
+        freeOnly: false,
+        minPrice: '100000',
+        maxPrice: '500000',
+      });
+      return;
+    }
+    if (nextTier === 'HIGH') {
+      onChange({
+        ...filters,
+        budgetTier: 'HIGH',
+        freeOnly: false,
+        minPrice: '500000',
+        maxPrice: '',
+      });
+      return;
+    }
+    onChange({
+      ...filters,
+      budgetTier: '',
+      freeOnly: false,
+      minPrice: '',
+      maxPrice: '',
     });
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    setLocationDropdownOpen(false);
-    if (filters.locationQuery.trim() && !filters.destinationId && !filters.geographicUnitId) {
-      const q = normalizeText(filters.locationQuery);
-      const exact = locationOptions.find(opt => opt.searchText.includes(q));
-      if (exact) {
-        onChange({
-          ...filters,
-          locationQuery: exact.label,
-          geographicUnitId: exact.kind === 'geo' ? exact.id : '',
-          destinationId: exact.kind === 'destination' ? exact.id : '',
-        });
-      }
-    }
     onSearchSubmit?.();
   };
 
@@ -259,7 +330,7 @@ export function RecommendationFilters({
           ...filters,
           origin: {
             label: text('Vị trí hiện tại của bạn', 'Your current location'),
-            // UC09-1: round GPS to 3 decimals for privacy
+            // Round GPS to 3 decimals for client-side privacy
             latitude: Math.round(pos.coords.latitude * 1000) / 1000,
             longitude: Math.round(pos.coords.longitude * 1000) / 1000,
             source: 'geolocation',
@@ -340,114 +411,104 @@ export function RecommendationFilters({
     setGeoError('');
   };
 
+  const budgetSelectValue = filters.freeOnly
+    ? 'FREE'
+    : filters.budgetTier || ANY_SENTINEL;
+
   return (
     <section
       id="rec-discovery-bar"
-      aria-label={text('Ba câu hỏi gợi ý địa điểm', 'Recommendation criteria')}
+      aria-label={text('Bộ lọc gợi ý địa điểm', 'Recommendation criteria')}
       className="rounded-[20px] border border-[var(--color-border)] bg-[var(--color-surface)] p-4 shadow-[var(--shadow-card)] sm:p-5"
     >
-      <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_minmax(0,0.75fr)_auto] lg:items-end">
-        {/* Q1: Đi đâu */}
-        <div className="rec-hero-input-wrap relative flex min-w-0 flex-col gap-1.5" ref={locationBoxRef}>
-          <Label htmlFor="rec-where-input" className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--color-heading)]">
-            <Icon name="pin" size={14} className="text-[var(--color-link)]" />
-            <span>{text('1. Đi đâu?', '1. Where to?')}</span>
-          </Label>
-          <div className="relative flex items-center">
-            <Input
-              id="rec-where-input"
-              type="text"
-              className="rec-hero-input h-11 pr-10"
-              value={filters.locationQuery}
-              onFocus={() => setLocationDropdownOpen(true)}
-              onKeyDown={e => {
-                if (e.key === 'Escape') setLocationDropdownOpen(false);
-              }}
-              onChange={e => {
-                onChange({
-                  ...filters,
-                  locationQuery: e.target.value,
-                  geographicUnitId: '',
-                  destinationId: '',
-                });
-                setLocationDropdownOpen(true);
-              }}
-              placeholder={text('Tỉnh/thành hoặc khu vực...', 'City or area...')}
-              aria-label={text('Nhập thành phố hoặc điểm đến', 'Search destinations')}
-              autoComplete="off"
-            />
-            {filters.locationQuery && (
-              <Button
-                type="button"
-                variant="subtle"
-                size="icon"
-                icon="x"
-                aria-label={text('Xóa điểm đến', 'Clear location')}
-                onClick={clearLocation}
-                className="absolute right-1 h-9 w-9 min-h-9 min-w-9"
-              />
-            )}
+      <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4">
+          {/* Province / City */}
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <Label htmlFor="rec-province-select" className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--color-heading)]">
+              <Icon name="pin" size={14} className="text-[var(--color-link)]" />
+              <span>{text('1. Tỉnh / Thành phố', '1. Province / City')}</span>
+            </Label>
+            <Select
+              value={selectedProvinceId || ANY_SENTINEL}
+              onValueChange={handleProvinceChange}
+              disabled={catalogLoading && provinceOptions.length === 0}
+            >
+              <SelectTrigger
+                id="rec-province-select"
+                data-testid="rec-province-select"
+                aria-label={text('Tỉnh / Thành phố', 'Province / City')}
+                className="h-11 w-full"
+              >
+                <SelectValue placeholder={text('Tất cả tỉnh/thành', 'All provinces')} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ANY_SENTINEL}>{text('Tất cả tỉnh/thành', 'All provinces')}</SelectItem>
+                {provinceOptions.map(prov => {
+                  const id = getGeoUnitId(prov);
+                  return (
+                    <SelectItem key={id} value={id}>
+                      {localizedLocationName(prov, locale)}
+                    </SelectItem>
+                  );
+                })}
+              </SelectContent>
+            </Select>
           </div>
 
-          {locationDropdownOpen && (
-            <div
-              role="listbox"
-              aria-label={text('Điểm đến gợi ý', 'Suggested destinations')}
-              className="absolute left-0 right-0 top-full z-[var(--z-popover)] mt-1.5 flex max-h-[260px] flex-col gap-1 overflow-y-auto rounded-[14px] border border-[var(--color-border)] bg-[var(--color-surface-elevated)] p-1.5 shadow-[var(--shadow-dropdown)]"
+          {/* Tourism Area (narrowed by selected Province) */}
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <Label htmlFor="rec-area-select" className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--color-heading)]">
+              <Icon name="compass" size={14} className="text-[var(--color-link)]" />
+              <span>{text('Khu vực', 'Area')}</span>
+            </Label>
+            <Select
+              value={filters.destinationId || ANY_SENTINEL}
+              onValueChange={handleAreaChange}
+              disabled={!selectedProvinceId || areaOptions.length === 0}
             >
-              {catalogLoading ? (
-                <div className="px-3 py-2 text-[14px] text-[var(--color-text-secondary)]">
-                  {text('Đang tải danh sách điểm đến…', 'Loading destinations…')}
-                </div>
-              ) : catalogError ? (
-                <div className="px-3 py-2 text-[14px] text-[var(--status-error-fg)]">{catalogError}</div>
-              ) : filteredLocations.length === 0 ? (
-                <div className="px-3 py-2 text-[14px] text-[var(--color-text-secondary)]">
-                  {text('Không tìm thấy địa bàn phù hợp.', 'No matching destination found.')}
-                </div>
-              ) : (
-                filteredLocations.map(opt => {
-                  const isSel =
-                    (opt.kind === 'geo' && opt.id === filters.geographicUnitId) ||
-                    (opt.kind === 'destination' && opt.id === filters.destinationId);
-                  return (
-                    <Button
-                      key={`${opt.kind}-${opt.id}`}
-                      type="button"
-                      variant={isSel ? 'secondary' : 'subtle'}
-                      size="sm"
-                      role="option"
-                      aria-selected={isSel}
-                      onClick={() => selectLocation(opt)}
-                      className="rec-loc-option h-auto justify-start py-2 text-left"
-                    >
-                      <Icon name="pin" size={14} className="shrink-0" />
-                      <span className="flex min-w-0 flex-col items-start">
-                        <strong className="truncate text-[14px] font-semibold text-[var(--color-heading)]">{opt.label}</strong>
-                        {opt.countryLabel && (
-                          <small className="text-[12px] font-normal text-[var(--color-text-secondary)]">{opt.countryLabel}</small>
-                        )}
-                      </span>
-                    </Button>
-                  );
-                })
-              )}
-            </div>
-          )}
-        </div>
+              <SelectTrigger
+                id="rec-area-select"
+                data-testid="rec-area-select"
+                aria-label={text('Khu vực', 'Area')}
+                className="h-11 w-full"
+              >
+                <SelectValue
+                  placeholder={
+                    !selectedProvinceId
+                      ? text('Chọn tỉnh/thành trước', 'Select province first')
+                      : areaOptions.length === 0
+                        ? text('Chưa có khu vực con', 'No sub-areas yet')
+                        : text('Tất cả khu vực', 'All areas')
+                  }
+                />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ANY_SENTINEL}>{text('Tất cả khu vực', 'All areas')}</SelectItem>
+                {areaOptions.map(area => (
+                  <SelectItem key={area.id} value={area.id}>
+                    {`${area.name} (${area.count})`}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
 
-        {/* Q2: Khi nào / đi cùng ai */}
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <Label className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--color-heading)]">
-            <Icon name="clock" size={14} className="text-[var(--color-link)]" />
-            <span>{text('2. Khi nào / đi cùng ai?', '2. When / with whom?')}</span>
-          </Label>
-          <div className="grid grid-cols-2 gap-2">
+          {/* Q2: Visit time only */}
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <Label htmlFor="rec-visit-time-select" className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--color-heading)]">
+              <Icon name="clock" size={14} className="text-[var(--color-link)]" />
+              <span>{text('2. Khi nào?', '2. When?')}</span>
+            </Label>
             <Select
               value={filters.visitTime || ANY_SENTINEL}
               onValueChange={raw => onChange({ ...filters, visitTime: (raw === ANY_SENTINEL ? '' : raw) as VisitTimeSlot })}
             >
-              <SelectTrigger aria-label={text('Thời điểm ghé thăm', 'Visit time')} className="h-11 w-full">
+              <SelectTrigger
+                id="rec-visit-time-select"
+                aria-label={text('Thời điểm ghé thăm', 'Visit time')}
+                className="h-11 w-full"
+              >
                 <SelectValue placeholder={text('Khung giờ', 'Time')} />
               </SelectTrigger>
               <SelectContent>
@@ -460,18 +521,22 @@ export function RecommendationFilters({
                 ))}
               </SelectContent>
             </Select>
+          </div>
 
-            <Select
-              value={filters.companion || ANY_SENTINEL}
-              onValueChange={raw => onChange({ ...filters, companion: (raw === ANY_SENTINEL ? '' : raw) as CompanionType })}
-            >
-              <SelectTrigger aria-label={text('Đi cùng ai', 'Companion')} className="h-11 w-full">
-                <SelectValue placeholder={text('Đi cùng', 'With')} />
+          {/* Q3: Budget preset */}
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <Label htmlFor="rec-budget-select" className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--color-heading)]">
+              <Icon name="price" size={14} className="text-[var(--color-link)]" />
+              <span>{text('3. Ngân sách?', '3. Budget?')}</span>
+            </Label>
+            <Select value={budgetSelectValue} onValueChange={handleBudgetTierChange}>
+              <SelectTrigger id="rec-budget-select" aria-label={text('Ngân sách', 'Budget')} className="h-11 w-full">
+                <SelectValue placeholder={text('Tất cả mức giá', 'Any budget')} />
               </SelectTrigger>
               <SelectContent>
-                {COMPANION_OPTIONS.map(comp => (
-                  <SelectItem key={comp.value || 'any'} value={comp.value || ANY_SENTINEL}>
-                    {locale === 'en' ? comp.en : comp.vi}
+                {BUDGET_TIER_OPTIONS.map(tier => (
+                  <SelectItem key={tier.value || 'any'} value={tier.value || ANY_SENTINEL}>
+                    {locale === 'en' ? tier.en : tier.vi}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -479,38 +544,23 @@ export function RecommendationFilters({
           </div>
         </div>
 
-        {/* Q3: Ngân sách */}
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <Label htmlFor="rec-budget-select" className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--color-heading)]">
-            <Icon name="price" size={14} className="text-[var(--color-link)]" />
-            <span>{text('3. Ngân sách?', '3. Budget?')}</span>
-          </Label>
-          <Select
-            value={filters.budgetTier || ANY_SENTINEL}
-            onValueChange={raw =>
-              onChange({
-                ...filters,
-                budgetTier: (raw === ANY_SENTINEL ? '' : raw) as BudgetTier,
-              })
-            }
-          >
-            <SelectTrigger id="rec-budget-select" aria-label={text('Ngân sách', 'Budget')} className="h-11 w-full">
-              <SelectValue placeholder={text('Tất cả mức giá', 'Any budget')} />
-            </SelectTrigger>
-            <SelectContent>
-              {BUDGET_TIER_OPTIONS.map(tier => (
-                <SelectItem key={tier.value || 'any'} value={tier.value || ANY_SENTINEL}>
-                  {locale === 'en' ? tier.en : tier.vi}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-
-        {/* Primary search + FilterSheet trigger + Map view toggle */}
-        <div className="flex flex-wrap items-center gap-2 lg:flex-nowrap">
-          <Button type="submit" variant="primary" size="md" icon="search" className="h-11 flex-1 whitespace-nowrap lg:flex-none">
+        {/* Action controls: Search, Nearest to me, FilterSheet trigger, Map toggle */}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="submit" variant="primary" size="md" icon="search" className="h-11 whitespace-nowrap">
             {text('Tìm gợi ý', 'Search')}
+          </Button>
+          <Button
+            type="button"
+            variant={sort === 'nearest' ? 'secondary' : 'outline'}
+            size="md"
+            icon="crosshair"
+            data-testid="rec-nearest-btn"
+            aria-pressed={sort === 'nearest'}
+            disabled={nearestBusy}
+            onClick={onActivateNearest}
+            className="h-11 whitespace-nowrap"
+          >
+            {nearestBusy ? text('Đang định vị...', 'Locating...') : text('Gần tôi nhất', 'Nearest to me')}
           </Button>
           <Button
             type="button"
@@ -539,6 +589,9 @@ export function RecommendationFilters({
           >
             {showMap ? text('Ẩn bản đồ', 'Hide map') : text('Bản đồ', 'Map')}
           </Button>
+          {catalogError && (
+            <span className="text-[13px] text-[var(--status-error-fg)]">{catalogError}</span>
+          )}
         </div>
       </form>
 
@@ -548,8 +601,8 @@ export function RecommendationFilters({
         onOpenChange={setModalOpen}
         title={text('Bộ lọc chi tiết', 'Detailed filters')}
         description={text(
-          'Tinh chỉnh loại hình, trải nghiệm, ngân sách và bán kính tìm kiếm.',
-          'Refine place types, experiences, budget range, and search radius.',
+          'Tinh chỉnh loại hình, trải nghiệm, ngân sách theo đơn vị và bán kính tìm kiếm.',
+          'Refine place types, experiences, unit-based budget range, and search radius.',
         )}
         appliedCount={sheetFilterCount}
         resultCount={totalCount}
@@ -603,30 +656,61 @@ export function RecommendationFilters({
             </div>
           </section>
 
-          {/* Budget range + basis */}
+          {/* Budget range + 5 units + Free independent of unit + Include unknown */}
           <section className="flex flex-col gap-3 border-t border-[var(--color-border)] pt-5">
             <h3 className="m-0 text-[15px] font-bold text-[var(--color-heading)]">
               {text('Ngân sách chi tiết', 'Detailed budget')}
             </h3>
-            {onBudgetBasisChange && (
+
+            <label className="flex min-h-10 cursor-pointer items-center gap-2.5 rounded-[10px] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-[14px] text-[var(--color-text-primary)] hover:bg-[var(--color-surface-subtle)]">
+              <Checkbox
+                data-testid="rec-free-only-checkbox"
+                checked={filters.freeOnly}
+                onCheckedChange={checked => {
+                  const isFree = checked === true;
+                  onChange({
+                    ...filters,
+                    freeOnly: isFree,
+                    budgetTier: isFree ? 'FREE' : filters.budgetTier === 'FREE' ? '' : filters.budgetTier,
+                    minPrice: isFree ? '' : filters.minPrice,
+                    maxPrice: isFree ? '' : filters.maxPrice,
+                  });
+                }}
+              />
+              <span>{text('Miễn phí (áp dụng mọi đơn vị giá)', 'Free (matches any price unit)')}</span>
+            </label>
+
+            <div className="flex flex-col gap-1.5">
+              <span className="text-[13px] font-semibold text-[var(--color-heading)]">
+                {text('Đơn vị tính giá', 'Price unit')}
+              </span>
               <RadioGroup
-                value={budgetBasis}
-                onValueChange={v => onBudgetBasisChange(v as 'PER_PERSON' | 'PER_VISIT' | 'OFFERING')}
-                className="flex flex-wrap gap-3"
-                aria-label={text('Đơn vị tính giá', 'Price basis')}
+                data-testid="rec-price-unit-group"
+                value={filters.priceUnit || ANY_SENTINEL}
+                onValueChange={v =>
+                  onChange({
+                    ...filters,
+                    priceUnit: (v === ANY_SENTINEL ? '' : v) as '' | PriceUnit,
+                  })
+                }
+                className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+                aria-label={text('Đơn vị tính giá', 'Price unit')}
               >
-                {([
-                  ['PER_PERSON', 'VND / người', 'VND / person'],
-                  ['PER_VISIT', 'VND / lượt', 'VND / visit'],
-                  ['OFFERING', 'Theo dịch vụ', 'Per offering'],
-                ] as const).map(([val, vi, en]) => (
-                  <label key={val} className="flex cursor-pointer items-center gap-2 text-[14px]">
-                    <RadioGroupItem value={val} />
-                    <span>{text(vi, en)}</span>
-                  </label>
-                ))}
+                {PRICE_UNIT_CHOICES.map(choice => {
+                  const radioVal = choice.value || ANY_SENTINEL;
+                  return (
+                    <label
+                      key={radioVal}
+                      className="flex min-h-10 cursor-pointer items-center gap-2 rounded-[10px] border border-[var(--color-border)] px-3 py-2 text-[14px]"
+                    >
+                      <RadioGroupItem value={radioVal} />
+                      <span>{text(choice.vi, choice.en)}</span>
+                    </label>
+                  );
+                })}
               </RadioGroup>
-            )}
+            </div>
+
             <div className="flex items-center justify-between text-[13px] font-semibold tabular-nums text-[var(--color-heading)]">
               <span>{minSliderDisplay}</span>
               <span>{maxSliderDisplay}</span>
@@ -641,6 +725,7 @@ export function RecommendationFilters({
                 onChange({
                   ...filters,
                   budgetTier: '',
+                  freeOnly: false,
                   minPrice: nextMin <= 0 ? '' : String(nextMin),
                   maxPrice: nextMax >= SLIDER_MAX_VND ? '' : String(nextMax),
                 });
@@ -655,7 +740,14 @@ export function RecommendationFilters({
                   step={10000}
                   placeholder="0"
                   value={filters.minPrice}
-                  onChange={e => onChange({ ...filters, minPrice: e.target.value })}
+                  onChange={e =>
+                    onChange({
+                      ...filters,
+                      budgetTier: '',
+                      freeOnly: false,
+                      minPrice: e.target.value,
+                    })
+                  }
                 />
               </FormField>
               <FormField id="sheet-max-price" label={text('Tối đa (VND)', 'Max (VND)')}>
@@ -666,7 +758,14 @@ export function RecommendationFilters({
                   step={10000}
                   placeholder="500000"
                   value={filters.maxPrice}
-                  onChange={e => onChange({ ...filters, maxPrice: e.target.value })}
+                  onChange={e =>
+                    onChange({
+                      ...filters,
+                      budgetTier: '',
+                      freeOnly: false,
+                      maxPrice: e.target.value,
+                    })
+                  }
                 />
               </FormField>
             </div>
@@ -675,10 +774,22 @@ export function RecommendationFilters({
                 {text('Mức tối thiểu đang lớn hơn mức tối đa.', 'Minimum budget cannot exceed maximum budget.')}
               </p>
             )}
+
+            <label className="flex min-h-10 cursor-pointer items-center gap-2.5 rounded-[10px] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-[14px] text-[var(--color-text-primary)] hover:bg-[var(--color-surface-subtle)]">
+              <Checkbox
+                data-testid="rec-include-unknown-price"
+                checked={filters.includeUnknownPrice}
+                onCheckedChange={checked =>
+                  onChange({ ...filters, includeUnknownPrice: checked === true })
+                }
+              />
+              <span>{text('Hiện cả nơi chưa có giá', 'Include places without price')}</span>
+            </label>
+
             <p className="m-0 text-[12px] leading-[18px] text-[var(--color-text-secondary)]">
               {text(
-                'Khi đặt giới hạn ngân sách, địa điểm chưa có thông tin giá sẽ bị loại (không coi là miễn phí).',
-                'When a budget limit is set, places with unknown prices are excluded rather than treated as free.',
+                'Mặc định khi đặt giới hạn ngân sách, địa điểm chưa có thông tin giá sẽ bị loại (không coi là miễn phí).',
+                'By default, when a budget limit is set, places with unknown prices are excluded rather than treated as free.',
               )}
             </p>
           </section>

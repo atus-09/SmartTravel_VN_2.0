@@ -157,6 +157,11 @@ const places = [
   },
 ];
 
+const ONE_PX_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+);
+
 const browser = await chromium.launch();
 const server = await createServer({ root: FRONTEND_ROOT, server: { port: 5185, host: '127.0.0.1' } });
 await server.listen();
@@ -165,9 +170,12 @@ try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
   const pageErrors = [];
+  const allRequests = [];
+  const tileRequests = [];
   const apiRequests = [];
   const intelligenceRequests = [];
   const rankRequests = [];
+  const consoleLogs = [];
 
   await page.addInitScript(coords => {
     window.__geoCalls = 0;
@@ -192,7 +200,19 @@ try {
   }, MOCK_GPS);
 
   page.on('pageerror', err => pageErrors.push(err.message));
+  page.on('console', msg => consoleLogs.push(msg.text()));
+  page.on('request', req => {
+    const url = req.url();
+    const postData = req.postData() ?? '';
+    allRequests.push({ method: req.method(), url, postData });
+    if (/tiles\.stadiamaps\.com|tile\.openstreetmap\.org/i.test(url)) {
+      tileRequests.push(url);
+    }
+  });
 
+  await page.route(/tiles\.stadiamaps\.com|tile\.openstreetmap\.org/i, route =>
+    route.fulfill({ contentType: 'image/png', body: ONE_PX_PNG }),
+  );
   await page.route(url => url.pathname.startsWith('/data/'), route => route.fulfill({ json: [] }));
   await page.route(url => url.pathname.startsWith('/api/'), async route => {
     const req = route.request();
@@ -217,8 +237,18 @@ try {
         },
       });
     }
+    if (path.endsWith('/geographic-units')) {
+      return route.fulfill({
+        json: {
+          items: [
+            { geographic_unit_id: '11111111-1111-1111-1111-111111111101', code: '01', name_vi: 'Hà Nội', name_en: 'Hanoi', level: 'PROVINCE', status: 'ACTIVE' },
+          ],
+          next_cursor: null,
+        },
+      });
+    }
     if (path.endsWith('/categories')) return route.fulfill({ json: { items: categories, next_cursor: null } });
-    if (path.endsWith('/places')) return route.fulfill({ json: { items: places, next_cursor: null } });
+    if (path.endsWith('/places')) return route.fulfill({ json: { items: places.map(p => p.province === 'Hà Nội' ? { ...p, geographic_unit_id: '11111111-1111-1111-1111-111111111101' } : p), next_cursor: null } });
     return route.fulfill({ json: { items: [], next_cursor: null } });
   });
 
@@ -300,17 +330,59 @@ try {
   const lonToken = MOCK_GPS.longitude.toFixed(2);
   const latRounded = String(Math.round(MOCK_GPS.latitude * 1000) / 1000);
   const lonRounded = String(Math.round(MOCK_GPS.longitude * 1000) / 1000);
-  for (const req of apiRequests) {
+
+  // Filter to Hanoi and open Map to verify tile requests stay centered on Hanoi result places, NEVER HCMC GPS (P4-2 / P4-07).
+  await page.getByTestId('rec-province-select').click();
+  await page.getByRole('option', { name: 'Hà Nội' }).click();
+  await page.getByRole('button', { name: 'Bản đồ', exact: true }).click();
+  await page.waitForTimeout(600);
+  assert.ok(tileRequests.length > 0, 'Expected Leaflet map tile requests to be captured for privacy audit');
+  // At zoom 10..14, HCMC tile y-range is strictly higher than Hanoi (latitude 10.78 vs 21.03).
+  for (const tileUrl of tileRequests) {
+    const m = /\/(\d+)\/(\d+)\/(\d+)\.png/.exec(tileUrl);
+    if (!m) continue;
+    const z = Number(m[1]);
+    const y = Number(m[3]);
+    if (z >= 10 && z <= 14) {
+      const hcmY = Math.floor(
+        ((1 - Math.log(Math.tan((MOCK_GPS.latitude * Math.PI) / 180) + 1 / Math.cos((MOCK_GPS.latitude * Math.PI) / 180)) / Math.PI) / 2) *
+          Math.pow(2, z),
+      );
+      assert.notEqual(y, hcmY, `Map tile must center on Hanoi result places, never HCMC GPS: ${tileUrl}`);
+    }
+  }
+
+  for (const req of allRequests) {
     const parsed = new URL(req.url);
     assert.ok(!parsed.searchParams.has('lat') && !parsed.searchParams.has('lon'), `URL must not contain lat/lon: ${req.url}`);
     const combined = `${req.url} ${req.postData}`;
     assert.ok(!combined.includes(latToken) && !combined.includes(lonToken), `GPS coords leaked in request: ${combined}`);
     assert.ok(!combined.includes(latRounded) && !combined.includes(lonRounded), `Rounded GPS coords leaked in request: ${combined}`);
   }
+  const storageSnapshot = await page.evaluate(async () => {
+    const ls = JSON.stringify(Object.entries(localStorage));
+    const ss = JSON.stringify(Object.entries(sessionStorage));
+    const dbs = indexedDB.databases ? await indexedDB.databases() : [];
+    return { ls, ss, dbs: JSON.stringify(dbs), href: window.location.href };
+  });
+  for (const [label, blob] of Object.entries({
+    localStorage: storageSnapshot.ls,
+    sessionStorage: storageSnapshot.ss,
+    indexedDB: storageSnapshot.dbs,
+    href: storageSnapshot.href,
+    console: consoleLogs.join('\n'),
+  })) {
+    assert.ok(!blob.includes(latToken) && !blob.includes(lonToken), `GPS leaked in ${label}`);
+    assert.ok(!blob.includes(latRounded) && !blob.includes(lonRounded), `Rounded GPS leaked in ${label}`);
+  }
   assert.ok(!page.url().includes('lat=') && !page.url().includes('lon='), `Page URL must not contain lat/lon: ${page.url()}`);
 
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#rec-hero-heading')).toBeVisible({ timeout: 20000 });
+  assert.ok(!page.url().includes('lat=') && !page.url().includes('lon='), `Reloaded URL must not contain lat/lon: ${page.url()}`);
+
   assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`);
-  console.log(`PASS [4] Privacy verified across ${apiRequests.length} /api/* and ${rankRequests.length} /recommendations/rank requests (0 GPS leaks)`);
+  console.log(`PASS [4] Privacy verified across ${allRequests.length} total reqs (${apiRequests.length} /api/*, ${tileRequests.length} tiles, ${rankRequests.length} rank), storage, console, and map center (0 GPS leaks)`);
 } finally {
   await server.close();
   await browser.close();

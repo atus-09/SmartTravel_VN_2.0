@@ -15,6 +15,7 @@ interface RecommendationCardProps {
   isFavorite: boolean;
   isHighlighted: boolean;
   feedbackState?: 'ACCEPT' | 'SKIP';
+  showMissingCoords?: boolean;
   busy: boolean;
   onSelect: (place: Resource) => void;
   onToggleFavorite: (placeId: string) => void;
@@ -39,6 +40,7 @@ export function RecommendationCard({
   isFavorite,
   isHighlighted,
   feedbackState,
+  showMissingCoords = false,
   busy,
   onSelect,
   onToggleFavorite,
@@ -69,7 +71,9 @@ export function RecommendationCard({
             maximumFractionDigits: 1,
           })} km (đường chim bay)`
         : `${item.distanceKm.toFixed(1)} km away (straight-line)`
-      : '';
+      : showMissingCoords
+        ? text('Chưa có tọa độ', 'Coordinates unavailable')
+        : '';
 
   const priceLabel = formatPlacePriceDisplay(
     {
