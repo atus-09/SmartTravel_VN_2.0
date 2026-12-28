@@ -122,3 +122,32 @@ test('P2-10: searchLocationSuggestions resolves province Huế, never district H
   assert.equal(res.filter(r => r.kind === 'province').length, 1);
   assert.equal(res[0].id, 'hue-prov');
 });
+
+test('P8-02 & X17: Mekong legacy province aliases resolve correctly; "soc trang" shows both Cần Thơ province and Sóc Trăng area without duplicates', () => {
+  const mekongUnits = [
+    ...UNITS,
+    { id: 'ct', level: 'PROVINCE', code: '92', name: 'Cần Thơ', name_en: 'Can Tho', parent_id: 'vn', status: 'ACTIVE', aliases: ['Hậu Giang', 'Sóc Trăng'] },
+    { id: 'ag', level: 'PROVINCE', code: '91', name: 'An Giang', name_en: 'An Giang', parent_id: 'vn', status: 'ACTIVE', aliases: ['Kiên Giang'] },
+    { id: 'ct-st-ward', level: 'WARD', code: '92-ST1', name: 'Phường Sóc Trăng', parent_id: 'ct', status: 'ACTIVE', aliases: [] },
+    { id: 'ag-pq-ward', level: 'WARD', code: '91-PQ', name: 'Đặc khu Phú Quốc', parent_id: 'ag', status: 'ACTIVE', aliases: [] },
+  ];
+  const mekongDests = [
+    ...DESTINATIONS,
+    { destination_id: 'dest-st', name: 'Sóc Trăng', status: 'ACTIVE', geographic_unit_ids: ['ct-st-ward'], aliases: [] },
+    { destination_id: 'dest-pq', name: 'Phú Quốc', status: 'ACTIVE', geographic_unit_ids: ['ag-pq-ward'], aliases: [] },
+  ];
+
+  const hg = searchLocationSuggestions('hau giang', { geographicUnits: mekongUnits, destinations: mekongDests, places: PLACES, locale: 'vi' });
+  assert.deepEqual(hg.map(r => [r.kind, r.id]), [['province', 'ct']]);
+
+  const kg = searchLocationSuggestions('kien giang', { geographicUnits: mekongUnits, destinations: mekongDests, places: PLACES, locale: 'vi' });
+  assert.deepEqual(kg.map(r => [r.kind, r.id]), [['province', 'ag']]);
+
+  const st = searchLocationSuggestions('soc trang', { geographicUnits: mekongUnits, destinations: mekongDests, places: PLACES, locale: 'vi' });
+  assert.equal(st.length, 2);
+  assert.equal(new Set(st.map(r => r.key)).size, 2);
+  assert.deepEqual(st.map(r => [r.kind, r.id, r.subtitle]), [
+    ['province', 'ct', 'Tỉnh / Thành phố'],
+    ['destination', 'dest-st', 'Cần Thơ'],
+  ]);
+});
