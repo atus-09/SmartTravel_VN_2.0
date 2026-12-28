@@ -25,6 +25,7 @@ jobs:
           python -m unittest discover -s backend/infra -p test_import_admin_units.py
           python -m unittest discover -s backend/infra -p test_phase2_geo_scripts.py
           python -m unittest discover -s backend/infra -p test_import_prices.py
+          python -m unittest discover -s backend/infra -p test_phase8_mekong.py
           docker compose --env-file .env.example config --quiet
           docker compose --env-file .env.local.example -f docker-compose.yml -f docker-compose.local.yml config --quiet
           python -m unittest discover -s backend/platform/cloud -p "test_*.py"

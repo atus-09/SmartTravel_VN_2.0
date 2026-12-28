@@ -15,9 +15,12 @@ LEGACY_PROVINCE_CODE_MAP: dict[str, str] = {
     'HN': '01',
     'DNG': '48',
     'HCM': '79',
+    'CT': '92',
+    'AG': '91',
 }
 
 DEFAULT_EFFECTIVE_DATE = '2025-07-01'
+MAX_PROVINCE_GEO_UNITS = 256
 
 
 def normalize_text(value: str) -> str:
@@ -109,6 +112,29 @@ def sync_admin_units(
             continue
 
         prov_id = str(target_prov.get('id') or target_prov.get('geographic_unit_id'))
+        existing_ward_keys = {
+            (str(g.get('code') or '').strip().upper(), normalize_text(str(g.get('name') or '')))
+            for g in existing
+            if g.get('level') == 'WARD' and str(g.get('parent_id') or '') == prov_id
+        }
+        existing_ward_codes = {c for c, _ in existing_ward_keys if c}
+        existing_ward_names = {n for _, n in existing_ward_keys if n}
+        new_wards = 0
+        for w_spec in p_spec.get('wards', []):
+            wc = str(w_spec['code']).strip().upper()
+            wn = normalize_text(str(w_spec['name']))
+            if wc not in existing_ward_codes and wn not in existing_ward_names:
+                new_wards += 1
+                existing_ward_codes.add(wc)
+                existing_ward_names.add(wn)
+        total_prov_units = 1 + len(existing_ward_keys) + new_wards
+        report.setdefault('province_unit_counts', {})[official_code] = total_prov_units
+        if total_prov_units > MAX_PROVINCE_GEO_UNITS:
+            report['errors'].append(
+                f'Province {official_code} ({p_name}) has {total_prov_units} units (> {MAX_PROVINCE_GEO_UNITS} limit, R1/P8-01); refusing import'
+            )
+            continue
+
         patch_body: dict[str, Any] = {}
         current_code = str(target_prov.get('code') or '').strip().upper()
         if current_code != official_code:
