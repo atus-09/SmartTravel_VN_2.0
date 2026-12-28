@@ -10,7 +10,9 @@ import { useAuth } from '../../app/providers/AuthProvider';
 import { DestinationFilters, type NearbyBrowserFilter } from './DestinationFilters';
 import { useAppPreferences } from '../../app/providers/AppPreferences';
 import {
+  buildExploreApiFilters,
   buildExploreSearchParams,
+  hasExplorePriceFilter,
   haversineDistanceKm,
   readExploreFiltersFromSearch,
   sanitizeExploreFiltersForRequest,
@@ -235,7 +237,7 @@ export function ExploreSection({
       if (searchQuery) params.set('q', searchQuery);
       if (categoryId) params.set('categoryId', categoryId);
       if (nextCursor) params.set('cursor', nextCursor);
-      Object.entries(cleanApplied).forEach(([key, value]) => {
+      Object.entries(buildExploreApiFilters(cleanApplied)).forEach(([key, value]) => {
         if (value !== '') params.set(key, value);
       });
 
@@ -382,11 +384,24 @@ export function ExploreSection({
         });
       }
       if (!nextCursor && masterCatalog.current && !data.items.some(isSyntheticFixtureSuite)) {
-        const filtered = filterPlacesLocally(
+        let filtered = filterPlacesLocally(
           masterCatalog.current.places,
           { query: searchQuery, categoryId, filters: appliedFilters.current },
           masterCatalog.current.geographicUnits,
         );
+        if (hasExplorePriceFilter(cleanApplied)) {
+          // List rows only carry the representative price; the API also matches other offerings of a place.
+          let serverRows = data.items;
+          if (data.next_cursor) {
+            const allParams = new URLSearchParams(params);
+            allParams.delete('limit');
+            serverRows = (await travel.readAll('catalog', `/places?${allParams}`)).items;
+            if (id !== requestId.current || !masterCatalog.current) return;
+          }
+          const rowId = (row: Resource) => String(row.place_id ?? row.id);
+          const matchedIds = new Set([...filtered, ...serverRows].map(rowId));
+          filtered = masterCatalog.current.places.filter(row => matchedIds.has(rowId(row)));
+        }
         if (filtered.length > 0 || data.items.length === 0) {
           setPlaces(filtered);
           setCursor(null);
