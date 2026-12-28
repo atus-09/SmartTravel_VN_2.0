@@ -26,10 +26,11 @@ public class TripService {
     private final CatalogAdapter catalog;
     private final RoutingAdapter routing;
     private final DayTravelService travel;
+    private final vn.smarttravel.trip.itinerary.repository.TripFestivalRepository festivals;
     private final org.springframework.transaction.support.TransactionTemplate transaction;
     private final org.springframework.transaction.support.TransactionTemplate readOnlyTransaction;
     public Map<String,Object> paginate(Map<String,Object>page,int limit,String cursor){return s.paginate(page,limit,cursor);}
-    public TripService(TripStore s,CatalogAdapter catalog,RoutingAdapter routing,DayTravelService travel,org.springframework.transaction.PlatformTransactionManager manager) {this.s=s;this.catalog=catalog;this.routing=routing;this.travel=travel;this.transaction=new org.springframework.transaction.support.TransactionTemplate(manager);this.readOnlyTransaction=new org.springframework.transaction.support.TransactionTemplate(manager);this.readOnlyTransaction.setReadOnly(true);}
+    public TripService(TripStore s,CatalogAdapter catalog,RoutingAdapter routing,DayTravelService travel,vn.smarttravel.trip.itinerary.repository.TripFestivalRepository festivals,org.springframework.transaction.PlatformTransactionManager manager) {this.s=s;this.catalog=catalog;this.routing=routing;this.travel=travel;this.festivals=festivals;this.transaction=new org.springframework.transaction.support.TransactionTemplate(manager);this.readOnlyTransaction=new org.springframework.transaction.support.TransactionTemplate(manager);this.readOnlyTransaction.setReadOnly(true);}
     @Transactional(readOnly=true) public Object interactionsSnapshot(){return s.interactionsSnapshot();}
     @Transactional(readOnly=true) public List<String> warnings(UUID trip,UUID user){s.owner(trip,user,false);return s.warnings(trip);}
     @Transactional(readOnly=true) public List<String> tripWarnings(UUID trip){return s.warnings(trip);}
@@ -266,6 +267,9 @@ public class TripService {
             s.update(UPDATE_SHIFT_TRIP_DAYS,deltaDays,trip);
             s.update(UPDATE_SHIFT_TRIP_DESTINATIONS,deltaDays,deltaDays,trip);
             ensureDaysInternal(trip,start,end);
+            for(var segRow:s.queryForList(SELECT_TRIP_DESTINATIONS_24,trip)){
+                recomputeSegmentFestivals((UUID)segRow.get("trip_destination_id"),trip,(UUID)segRow.get("destination_id"),date(segRow.get("start_date")),date(segRow.get("end_date")),false);
+            }
         } else if(datesChanged){
             require(s.queryForObject(SELECT_TRIP_DESTINATIONS_19,Long.class,trip,start,end)==0,422,"SEGMENTS_OUTSIDE_DATE_RANGE");
             var outDays=s.queryForList(SELECT_OUT_OF_RANGE_DAYS_WITH_COUNTS,trip,start,end);
@@ -325,8 +329,57 @@ public class TripService {
         require(s.queryForObject(FINAL_REVIEW_SQL_4,Long.class,dest)==0,422,"DESTINATION_UNAVAILABLE");
         var d=catalog.destination(dest);UUID target=segment==null?UUID.randomUUID():segment;
         if(segment==null)s.update(INSERT_TRIP_DESTINATIONS_25,target,trip,dest,d.get("name"),number(d.get("version")),start,end,trip);
-        else {require(s.queryForObject(SELECT_TRIP_DAYS_26,Long.class,trip,target,start,end)==0,422,"SEGMENT_HAS_OUTSIDE_DAYS");s.update(UPDATE_TRIP_DESTINATIONS_27,dest,d.get("name"),number(d.get("version")),start,end,trip,target);}
+        else {
+            require(s.queryForObject(SELECT_TRIP_DAYS_26,Long.class,trip,target,start,end)==0,422,"SEGMENT_HAS_OUTSIDE_DAYS");
+            s.update(UPDATE_TRIP_DESTINATIONS_27,dest,d.get("name"),number(d.get("version")),start,end,trip,target);
+            boolean destChanged=!dest.equals(old.get("destination_id"));
+            boolean rangeChanged=!start.equals(date(old.get("start_date")))||!end.equals(date(old.get("end_date")));
+            if(destChanged||rangeChanged)recomputeSegmentFestivals(target,trip,dest,start,end,destChanged);
+        }
         s.changed(trip,user,"DESTINATION_CHANGED");return segments(trip,user,target);
+    }
+    /** Recomputes festival matches on segment destination/date changes without deleting added items (P7-2). */
+    private void recomputeSegmentFestivals(UUID segId,UUID tripId,UUID destId,LocalDate start,LocalDate end,boolean destChanged) {
+        try {
+            var list=catalog.listFestivalsForDestination(destId,start,end);
+            var keepKeys=new HashSet<String>();
+            for(var fest:list){
+                UUID festId=id(fest.getOrDefault("festival_id",fest.get("offering_id")));
+                long festVer=fest.get("version")==null?1L:number(fest.get("version"));
+                String conf=Objects.toString(fest.getOrDefault("match_confidence","CONFIRMED"),"CONFIRMED");
+                if(!Set.of("CONFIRMED","NEEDS_VERIFICATION").contains(conf))conf="NEEDS_VERIFICATION";
+                if(!(fest.get("schedules") instanceof List<?> schedList))continue;
+                for(Object sObj:schedList){
+                    if(!(sObj instanceof Map<?,?> rawSched))continue;
+                    @SuppressWarnings("unchecked") var sched=(Map<String,Object>)rawSched;
+                    if(!"ACTIVE".equals(Objects.toString(sched.getOrDefault("status","ACTIVE"),"ACTIVE")))continue;
+                    Instant sStart=TripFestivalService.toInstant(sched.get("starts_at"));
+                    Instant sEnd=TripFestivalService.toInstant(sched.get("ends_at"));
+                    if(sStart==null||sEnd==null)continue;
+                    Instant[] overlap=TripFestivalService.computeOverlap(start,end,sStart,sEnd);
+                    if(overlap==null)continue;
+                    UUID schedId=id(sched.get("schedule_id"));
+                    keepKeys.add(festId+":"+schedId);
+                    festivals.upsertMatch(tripId,segId,festId,schedId,festVer,overlap[0],overlap[1],conf,"ACTIVE",TripFestivalService.buildSnapshot(fest,sched));
+                }
+            }
+            festivals.markSegmentMatchesStaleExcluding(segId,keepKeys);
+        } catch(org.springframework.web.server.ResponseStatusException ignored) {
+            // Catalog unreachable: keep segment edit succeeding; mark stale so old matches are not misattributed.
+            if(destChanged)festivals.markAllSegmentMatchesStale(segId);
+            else {
+                var keepKeys=new HashSet<String>();
+                for(var row:festivals.listBySegment(segId)){
+                    var snap=s.decode(row.get("festival_snapshot"));
+                    Instant sStart=TripFestivalService.toInstant(snap.get("starts_at"));
+                    Instant sEnd=TripFestivalService.toInstant(snap.get("ends_at"));
+                    if(sStart!=null&&sEnd!=null&&TripFestivalService.computeOverlap(start,end,sStart,sEnd)!=null){
+                        keepKeys.add(row.get("festival_id")+":"+row.get("schedule_id"));
+                    }
+                }
+                festivals.markSegmentMatchesStaleExcluding(segId,keepKeys);
+            }
+        }
     }
     public void deleteSegment(UUID trip,UUID user,UUID segment,String version) {var t=s.owner(trip,user,true);s.expected(t,version);s.one(SELECT_TRIP_DESTINATIONS_23,trip,segment);require(s.queryForObject(SELECT_TRIP_DAYS_28,Long.class,trip,segment)==0,422,"SEGMENT_IN_USE");s.update(DELETE_TRIP_DESTINATIONS_29,trip,segment);s.changed(trip,user,"DESTINATION_REMOVED");}
     private Map<String,Object> dayResponse(Map<String,Object>r,long v) {return map("day_id",r.get("day_id"),"date",r.get("local_date").toString(),"start_time",formatTime(r.get("start_time"),"08:00"),"version",v);}

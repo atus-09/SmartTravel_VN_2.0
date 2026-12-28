@@ -27,10 +27,10 @@ import static vn.smarttravel.trip.shared.web.ApiValues.*;
 @EnabledIfEnvironmentVariable(named="DOMAIN_DB_TESTS",matches="true")
 class TripDatabaseTests {
     static final ObjectMapper JSON=new ObjectMapper();
-    static final UUID USER=UUID.fromString("00000000-0000-4000-8000-000000000001"),OTHER=UUID.randomUUID(),PLACE=UUID.fromString("10000000-0000-4000-8000-000000000001"),PLACE2=UUID.fromString("10000000-0000-4000-8000-000000000002"),PLACE3=UUID.fromString("10000000-0000-4000-8000-000000000003"),MISSING_PLACE=UUID.fromString("10000000-0000-4000-8000-000000000099"),DEST=UUID.fromString("20000000-0000-4000-8000-000000000001");
+    static final UUID USER=UUID.fromString("00000000-0000-4000-8000-000000000001"),OTHER=UUID.randomUUID(),PLACE=UUID.fromString("10000000-0000-4000-8000-000000000001"),PLACE2=UUID.fromString("10000000-0000-4000-8000-000000000002"),PLACE3=UUID.fromString("10000000-0000-4000-8000-000000000003"),MISSING_PLACE=UUID.fromString("10000000-0000-4000-8000-000000000099"),DEST=UUID.fromString("20000000-0000-4000-8000-000000000001"),DEST2=UUID.fromString("20000000-0000-4000-8000-000000000002");
     static final Map<String,Object> CATALOG_SNAPSHOT=catalogSnapshotFixture();
     static final HttpServer stub=start();
-    static volatile boolean catalogDown,routingDown,matrixDown;
+    static volatile boolean catalogDown,catalogFestivalsDown,routingDown,matrixDown;
     static volatile long catalogVersion=1;
     static volatile Integer catalogPrice=10000;
     static volatile String catalogCurrency="VND";
@@ -40,10 +40,14 @@ class TripDatabaseTests {
     static volatile Set<UUID> missingCatalogPlaces=Set.of();
     static volatile Map<UUID,String> statusByPlace=Map.of();
     static volatile List<List<Map<String,Object>>> customMatrixRows;
+    static volatile List<Map<String,Object>> stubFestivals=List.of();
+    static volatile Map<String,Map<String,Object>> stubFestivalDetails=Map.of();
+    static volatile Map<String,Integer> stubFestivalDetailStatus=Map.of();
     static final java.util.concurrent.atomic.AtomicInteger routingCalls=new java.util.concurrent.atomic.AtomicInteger();
     static final java.util.concurrent.atomic.AtomicInteger matrixCalls=new java.util.concurrent.atomic.AtomicInteger();
     @Autowired TripService service;
     @Autowired DayTravelService travel;
+    @Autowired TripFestivalService festivalService;
     @Autowired vn.smarttravel.trip.itinerary.repository.LocalFixturesRepository fixtures;
     @Autowired DayTravelWorker worker;
     @Autowired vn.smarttravel.trip.itinerary.repository.TripStore store;
@@ -52,7 +56,7 @@ class TripDatabaseTests {
     @Autowired JdbcTemplate db;
     @Autowired MockMvc mvc;
     @Autowired org.springframework.transaction.PlatformTransactionManager transactions;
-    static HttpServer start(){try{var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);server.createContext("/",exchange->{try{String path=exchange.getRequestURI().getPath();Object response;int status=200;if(path.equals("/route")){routingCalls.incrementAndGet();if(routingDelayMillis>0)try{Thread.sleep(routingDelayMillis);}catch(InterruptedException error){Thread.currentThread().interrupt();}status=routingDown?429:200;response=map("distance_m",1500,"duration_seconds",300,"geometry",routeGeometry);}else if(path.equals("/matrix")){matrixCalls.incrementAndGet();if(matrixDown){status=503;response=map("message","matrix down");}else if(customMatrixRows!=null){response=map("sources_to_targets",customMatrixRows);}else{var request=JSON.readTree(exchange.getRequestBody());int sCount=request.path("sources").size(),tCount=request.path("targets").size();List<List<Map<String,Object>>> rows=new ArrayList<>();for(int i=0;i<sCount;i++){List<Map<String,Object>> row=new ArrayList<>();for(int j=0;j<tCount;j++){row.add(map("distance",i==j?0:1000*(i+1)+j*200,"time",i==j?0:180*(i+1)+j*60));}rows.add(row);}response=map("sources_to_targets",rows);}}else if(path.contains("destinations")){status=catalogDown?503:200;response=map("items",List.of(map("destination_id",DEST.toString(),"name","Licensed synthetic destination","status","ACTIVE","version",1)),"next_cursor",null);}else {status=catalogDown?503:200;var request=JSON.readTree(exchange.getRequestBody());var items=new ArrayList<Map<String,Object>>();var missing=new ArrayList<String>();for(var idNode:request.path("ids")){var id=UUID.fromString(idNode.asText());if(missingCatalogPlaces.contains(id)){missing.add(id.toString());continue;}var snap=snapshot(id);if(statusByPlace.containsKey(id))snap.put("status",statusByPlace.get(id));items.add(snap);}response=map("items",items,"missing_ids",missing);}byte[] bytes=JSON.writeValueAsBytes(response);exchange.getResponseHeaders().set("Content-Type","application/json");exchange.sendResponseHeaders(status,bytes.length);exchange.getResponseBody().write(bytes);}finally{exchange.close();}});server.start();return server;}catch(Exception e){throw new ExceptionInInitializerError(e);}}
+    static HttpServer start(){try{var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);server.createContext("/",exchange->{try{String path=exchange.getRequestURI().getPath();String query=exchange.getRequestURI().getRawQuery()==null?"":exchange.getRequestURI().getRawQuery();Object response;int status=200;if(path.equals("/route")){routingCalls.incrementAndGet();if(routingDelayMillis>0)try{Thread.sleep(routingDelayMillis);}catch(InterruptedException error){Thread.currentThread().interrupt();}status=routingDown?429:200;response=map("distance_m",1500,"duration_seconds",300,"geometry",routeGeometry);}else if(path.equals("/matrix")){matrixCalls.incrementAndGet();if(matrixDown){status=503;response=map("message","matrix down");}else if(customMatrixRows!=null){response=map("sources_to_targets",customMatrixRows);}else{var request=JSON.readTree(exchange.getRequestBody());int sCount=request.path("sources").size(),tCount=request.path("targets").size();List<List<Map<String,Object>>> rows=new ArrayList<>();for(int i=0;i<sCount;i++){List<Map<String,Object>> row=new ArrayList<>();for(int j=0;j<tCount;j++){row.add(map("distance",i==j?0:1000*(i+1)+j*200,"time",i==j?0:180*(i+1)+j*60));}rows.add(row);}response=map("sources_to_targets",rows);}}else if(path.startsWith("/api/v1/festivals/")){String fid=path.substring("/api/v1/festivals/".length());int forced=stubFestivalDetailStatus.getOrDefault(fid,catalogDown||catalogFestivalsDown?503:200);status=forced;if(forced==200){var det=stubFestivalDetails.get(fid);if(det==null){status=404;response=map("code","NOT_FOUND");}else response=det;}else response=map("code",forced==404?"NOT_FOUND":"CATALOG_UNAVAILABLE");}else if(path.equals("/api/v1/festivals")){if(catalogDown||catalogFestivalsDown){status=503;response=map("code","CATALOG_UNAVAILABLE");}else{String destFilter="";for(String part:query.split("&"))if(part.startsWith("destinationId="))destFilter=part.substring(14);String cursor="";for(String part:query.split("&"))if(part.startsWith("cursor="))cursor=part.substring(7);int offset=cursor.isEmpty()?0:Integer.parseInt(cursor);final String df=destFilter;var filtered=stubFestivals.stream().filter(f->df.isEmpty()||df.equals(Objects.toString(f.get("destination_id"),""))).toList();int end=Math.min(filtered.size(),offset+20);var pageItems=offset>=filtered.size()?List.<Map<String,Object>>of():filtered.subList(offset,end);var body=new LinkedHashMap<String,Object>();body.put("items",pageItems);body.put("next_cursor",end<filtered.size()?String.valueOf(end):null);response=body;}}else if(path.contains("destinations")){status=catalogDown?503:200;response=map("items",List.of(map("destination_id",DEST.toString(),"name","An Giang","status","ACTIVE","version",1),map("destination_id",DEST2.toString(),"name","Cần Thơ","status","ACTIVE","version",1)),"next_cursor",null);}else {status=catalogDown?503:200;var request=JSON.readTree(exchange.getRequestBody());var items=new ArrayList<Map<String,Object>>();var missing=new ArrayList<String>();for(var idNode:request.path("ids")){var id=UUID.fromString(idNode.asText());if(missingCatalogPlaces.contains(id)){missing.add(id.toString());continue;}var snap=snapshot(id);if(statusByPlace.containsKey(id))snap.put("status",statusByPlace.get(id));items.add(snap);}response=map("items",items,"missing_ids",missing);}byte[] bytes=JSON.writeValueAsBytes(response);exchange.getResponseHeaders().set("Content-Type","application/json");exchange.sendResponseHeaders(status,bytes.length);exchange.getResponseBody().write(bytes);}finally{exchange.close();}});server.start();return server;}catch(Exception e){throw new ExceptionInInitializerError(e);}}
     @SuppressWarnings("unchecked")
     static Map<String,Object> catalogSnapshotFixture(){
         try {
@@ -68,7 +72,7 @@ class TripDatabaseTests {
     }
     @DynamicPropertySource static void properties(DynamicPropertyRegistry r){String url="http://127.0.0.1:"+stub.getAddress().getPort();r.add("trip.catalog.base-url",()->url);r.add("trip.routing.url",()->url+"/route");r.add("trip.routing.matrix-url",()->url+"/matrix");r.add("security.jwt.jwk-set-uri",()->url+"/jwks");r.add("security.jwt.issuer",()->"test");r.add("trip.transport.enabled",()->"false");}
     private void clearAuditFixture(){var config=new org.springframework.jdbc.datasource.DriverManagerDataSource(System.getenv("DB_URL"),System.getenv("DB_MIGRATION_USER"),System.getenv("DB_MIGRATION_PASSWORD"));new org.springframework.jdbc.core.JdbcTemplate(config).update("DELETE FROM trip.audit_logs");}
-    @BeforeEach void reset(){clearAuditFixture();catalogDown=routingDown=matrixDown=false;catalogVersion=1;catalogPrice=10000;catalogCurrency="VND";routingDelayMillis=0;catalogLatitude=10.76;routeGeometry=null;missingCatalogPlaces=Set.of();statusByPlace=Map.of();customMatrixRows=null;routingCalls.set(0);matrixCalls.set(0);db.update("DELETE FROM trip.trips");for(String table:List.of("outbox_events","inbox_events","idempotency_records","route_estimates","routing_daily_quota","user_tombstones","user_status","destination_status"))db.update("DELETE FROM trip."+table);}
+    @BeforeEach void reset(){clearAuditFixture();catalogDown=catalogFestivalsDown=routingDown=matrixDown=false;catalogVersion=1;catalogPrice=10000;catalogCurrency="VND";routingDelayMillis=0;catalogLatitude=10.76;routeGeometry=null;missingCatalogPlaces=Set.of();statusByPlace=Map.of();customMatrixRows=null;stubFestivals=List.of();stubFestivalDetails=Map.of();stubFestivalDetailStatus=Map.of();routingCalls.set(0);matrixCalls.set(0);db.update("DELETE FROM trip.trips");for(String table:List.of("outbox_events","inbox_events","idempotency_records","route_estimates","routing_daily_quota","user_tombstones","user_status","destination_status"))db.update("DELETE FROM trip."+table);}
     Map<String,Object> body(){return map("name","Fixture itinerary","start_date","2026-10-01","end_date","2026-10-05","timezone","Asia/Ho_Chi_Minh","currency","VND","budget",50000);}
     long version(UUID trip){return ((Number)service.get(trip,USER).get("version")).longValue();}
     String match(UUID trip){return "\""+version(trip)+"\"";}
@@ -809,6 +813,167 @@ class TripDatabaseTests {
                 assertThat(e.getStatusCode().value()).isEqualTo(429);
                 assertThat(e.getReason()).isEqualTo("ROUTING_QUOTA_EXCEEDED");
             });
+    }
+
+    private Map<String,Object> festivalStub(UUID fid, UUID sid, UUID destId, UUID placeId, String name, String start, String end, String conf, String status, String schedStatus) {
+        var f = new LinkedHashMap<String,Object>();
+        f.put("festival_id", fid.toString());
+        f.put("offering_id", fid.toString());
+        f.put("destination_id", destId.toString());
+        f.put("place_id", placeId == null ? null : placeId.toString());
+        f.put("place_name", placeId == null ? null : "Nơi tổ chức " + name);
+        f.put("name", name);
+        f.put("status", status);
+        f.put("source_url", "https://example.invalid/" + fid);
+        f.put("match_confidence", conf);
+        f.put("version", 1);
+        f.put("schedules", List.of(map("schedule_id", sid.toString(), "starts_at", start, "ends_at", end, "timezone", "Asia/Ho_Chi_Minh", "status", schedStatus)));
+        return f;
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void festivalMatchingBoundariesAddIdempotencySegmentChangeAndX3Precedence() throws Exception {
+        // Trip 2027-01-01..2027-01-06; segment An Giang (DEST) 2027-01-05..2027-01-06
+        UUID trip = id(service.create(USER, map("name","Mekong trip","start_date","2027-01-01","end_date","2027-01-06","timezone","Asia/Ho_Chi_Minh","currency","VND","budget",1000000)).get("trip_id"));
+        UUID seg = id(service.segment(trip, USER, null, match(trip), map("destination_id",DEST.toString(),"start_date","2027-01-05","end_date","2027-01-06")).get("segment_id"));
+        var days = (List<Map<String,Object>>)service.days(trip, USER, null).get("items");
+        UUID day05 = days.stream().filter(d -> "2027-01-05".equals(d.get("date"))).map(d -> id(d.get("day_id"))).findFirst().orElseThrow();
+
+        // P7A-01..P7A-05: 5 An Giang boundary cases
+        UUID f1=UUID.randomUUID(), s1=UUID.randomUUID(); // 02/01 only -> NO
+        UUID f2=UUID.randomUUID(), s2=UUID.randomUUID(); // ends 00:00 05/01 -> NO ([start, end))
+        UUID f3=UUID.randomUUID(), s3=UUID.randomUUID(); // 22:00 04/01 -> 02:00 05/01 -> YES (00:00-02:00 05/01)
+        UUID f4=UUID.randomUUID(), s4=UUID.randomUUID(); // 05-07/01 -> YES (05-06/01)
+        UUID f5=UUID.randomUUID(), s5=UUID.randomUUID(); // starts 07/01 -> NO
+        UUID fNoPlace=UUID.randomUUID(), sNoPlace=UUID.randomUUID(); // P7A-07 missing place_id
+        var m3 = festivalStub(f3,s3,DEST,PLACE,"Lễ hội P7A-03","2027-01-04T22:00:00+07:00","2027-01-05T02:00:00+07:00","CONFIRMED","PUBLISHED","ACTIVE");
+        var m4 = festivalStub(f4,s4,DEST,PLACE2,"Lễ hội P7A-04","2027-01-05T00:00:00+07:00","2027-01-07T00:00:00+07:00","NEEDS_VERIFICATION","PUBLISHED","ACTIVE");
+        var mNoPlace = festivalStub(fNoPlace,sNoPlace,DEST,null,"Lễ hội chưa có nơi","2027-01-05T08:00:00+07:00","2027-01-05T12:00:00+07:00","CONFIRMED","PUBLISHED","ACTIVE");
+        stubFestivals = List.of(
+            festivalStub(f1,s1,DEST,PLACE,"P7A-01","2027-01-02T08:00:00+07:00","2027-01-02T17:00:00+07:00","CONFIRMED","PUBLISHED","ACTIVE"),
+            festivalStub(f2,s2,DEST,PLACE,"P7A-02","2027-01-04T18:00:00+07:00","2027-01-05T00:00:00+07:00","CONFIRMED","PUBLISHED","ACTIVE"),
+            m3, m4,
+            festivalStub(f5,s5,DEST,PLACE,"P7A-05","2027-01-07T00:00:00+07:00","2027-01-07T10:00:00+07:00","CONFIRMED","PUBLISHED","ACTIVE"),
+            mNoPlace
+        );
+        stubFestivalDetails = new LinkedHashMap<>(Map.of(f3.toString(), m3, f4.toString(), m4, fNoPlace.toString(), mNoPlace));
+
+        var listRes = mvc.perform(MockMvcRequestBuilders.get("/api/v1/trips/" + trip + "/festivals")
+                .with(jwt().jwt(j -> j.subject(USER.toString()).claim("scope", "trip:read"))))
+            .andReturn().getResponse();
+        assertThat(listRes.getStatus()).isEqualTo(200);
+        var listBody = JSON.readValue(listRes.getContentAsString(), Map.class);
+        assertThat(listBody.get("catalog_unavailable")).isEqualTo(false);
+        var items = (List<Map<String,Object>>) listBody.get("items");
+        assertThat(items).hasSize(3);
+        var r3 = items.stream().filter(i -> f3.toString().equals(i.get("festival_id"))).findFirst().orElseThrow();
+        var r4 = items.stream().filter(i -> f4.toString().equals(i.get("festival_id"))).findFirst().orElseThrow();
+        var rNoPlace = items.stream().filter(i -> fNoPlace.toString().equals(i.get("festival_id"))).findFirst().orElseThrow();
+        assertThat(r3.get("matched_from")).isEqualTo(java.time.OffsetDateTime.parse("2027-01-05T00:00:00+07:00").toInstant().toString());
+        assertThat(r3.get("matched_until")).isEqualTo(java.time.OffsetDateTime.parse("2027-01-05T02:00:00+07:00").toInstant().toString());
+        assertThat(r4.get("matched_from")).isEqualTo(java.time.OffsetDateTime.parse("2027-01-05T00:00:00+07:00").toInstant().toString());
+        assertThat(r4.get("matched_until")).isEqualTo(java.time.OffsetDateTime.parse("2027-01-07T00:00:00+07:00").toInstant().toString());
+        assertThat(r4.get("match_confidence")).isEqualTo("NEEDS_VERIFICATION");
+
+        // P7A-07: missing place_id rejected with 422
+        var noPlaceRes = mvc.perform(MockMvcRequestBuilders.post("/api/v1/trips/" + trip + "/festivals/" + rNoPlace.get("match_id") + "/add-to-itinerary")
+                .header("If-Match", match(trip)).header("Idempotency-Key", "k-noplace")
+                .contentType("application/json").content(JSON.writeValueAsString(map("day_id", day05.toString())))
+                .with(jwt().jwt(j -> j.subject(USER.toString()).claim("scope", "trip:read trip:write"))))
+            .andReturn().getResponse();
+        assertThat(noPlaceRes.getStatus()).isEqualTo(422);
+
+        // P7A-08: add-to-itinerary idempotency replay & stale If-Match
+        String addMatchVer = match(trip);
+        String addBody = JSON.writeValueAsString(map("day_id", day05.toString(), "duration_minutes", 90));
+        var add1 = mvc.perform(MockMvcRequestBuilders.post("/api/v1/trips/" + trip + "/festivals/" + r3.get("match_id") + "/add-to-itinerary")
+                .header("If-Match", addMatchVer).header("Idempotency-Key", "k-add-3")
+                .contentType("application/json").content(addBody)
+                .with(jwt().jwt(j -> j.subject(USER.toString()).claim("scope", "trip:read trip:write"))))
+            .andReturn().getResponse();
+        assertThat(add1.getStatus()).isEqualTo(201);
+        UUID addedItemId = id(JSON.readValue(add1.getContentAsString(), Map.class).get("item_id"));
+        var addReplay = mvc.perform(MockMvcRequestBuilders.post("/api/v1/trips/" + trip + "/festivals/" + r3.get("match_id") + "/add-to-itinerary")
+                .header("If-Match", addMatchVer).header("Idempotency-Key", "k-add-3")
+                .contentType("application/json").content(addBody)
+                .with(jwt().jwt(j -> j.subject(USER.toString()).claim("scope", "trip:read trip:write"))))
+            .andReturn().getResponse();
+        assertThat(addReplay.getStatus()).isEqualTo(201);
+        assertThat(JSON.readValue(addReplay.getContentAsString(), Map.class).get("item_id")).isEqualTo(addedItemId.toString());
+        var staleAdd = mvc.perform(MockMvcRequestBuilders.post("/api/v1/trips/" + trip + "/festivals/" + r3.get("match_id") + "/add-to-itinerary")
+                .header("If-Match", addMatchVer).header("Idempotency-Key", "k-add-3-new")
+                .contentType("application/json").content(addBody)
+                .with(jwt().jwt(j -> j.subject(USER.toString()).claim("scope", "trip:read trip:write"))))
+            .andReturn().getResponse();
+        assertThat(staleAdd.getStatus()).isIn(409, 412);
+
+        // Dismiss is independent of match_status and idempotent
+        String dismissVer = match(trip);
+        var dis1 = mvc.perform(MockMvcRequestBuilders.post("/api/v1/trips/" + trip + "/festivals/" + rNoPlace.get("match_id") + "/dismiss")
+                .header("If-Match", dismissVer).header("Idempotency-Key", "k-dis-1")
+                .contentType("application/json").content("{}")
+                .with(jwt().jwt(j -> j.subject(USER.toString()).claim("scope", "trip:read trip:write"))))
+            .andReturn().getResponse();
+        assertThat(dis1.getStatus()).isEqualTo(200);
+        assertThat(JSON.readValue(dis1.getContentAsString(), Map.class).get("dismissed_at")).isNotNull();
+        var dis2 = mvc.perform(MockMvcRequestBuilders.post("/api/v1/trips/" + trip + "/festivals/" + rNoPlace.get("match_id") + "/dismiss")
+                .header("If-Match", dismissVer).header("Idempotency-Key", "k-dis-1")
+                .contentType("application/json").content("{}")
+                .with(jwt().jwt(j -> j.subject(USER.toString()).claim("scope", "trip:read trip:write"))))
+            .andReturn().getResponse();
+        assertThat(dis2.getStatus()).isEqualTo(200);
+
+        // P7A-10: composite FK rejects inserting a row with trip_destination_id belonging to another trip
+        UUID tripOther = create();
+        assertThatThrownBy(() -> db.update("""
+                INSERT INTO trip.trip_festival_matches(match_id,trip_id,trip_destination_id,festival_id,schedule_id,matched_from,matched_until,match_confidence)
+                VALUES (?,?,?,?,?,'2027-01-05T00:00:00Z','2027-01-05T02:00:00Z','CONFIRMED')
+                """, UUID.randomUUID(), tripOther, seg, UUID.randomUUID(), UUID.randomUUID()))
+            .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+
+        // P7A-06 & P7A-14: Catalog 503 preserves existing rows & returns catalog_unavailable=true
+        catalogFestivalsDown = true;
+        var downBody = festivalService.listForTrip(trip, USER);
+        assertThat(downBody.get("catalog_unavailable")).isEqualTo(true);
+        assertThat((List<?>) downBody.get("items")).hasSize(3);
+        catalogFestivalsDown = false;
+
+        // P7A-11 (CANCELLED), P7A-13 (404 -> STALE), P7A-12 (already ended -> unchanged)
+        var cancelledF3 = festivalStub(f3,s3,DEST,PLACE,"Lễ hội P7A-03","2027-01-04T22:00:00+07:00","2027-01-05T02:00:00+07:00","CONFIRMED","CANCELLED","ACTIVE");
+        cancelledF3.put("cancel_reason", "Thời tiết xấu");
+        stubFestivals = List.of();
+        stubFestivalDetails = new LinkedHashMap<>(Map.of(f3.toString(), cancelledF3));
+        stubFestivalDetailStatus = new LinkedHashMap<>(Map.of(f4.toString(), 404));
+        // Backdate fNoPlace snapshot ends_at to the past to verify P7A-12 keeps ACTIVE without hitting detail
+        db.update("UPDATE trip.trip_festival_matches SET festival_snapshot = jsonb_set(festival_snapshot,'{ends_at}','\"2020-01-01T00:00:00Z\"'::jsonb) WHERE festival_id = ?", fNoPlace);
+        var x3Body = festivalService.listForTrip(trip, USER);
+        var x3Items = (List<Map<String,Object>>) x3Body.get("items");
+        assertThat(x3Items.stream().filter(i -> f3.toString().equals(Objects.toString(i.get("festival_id"), ""))).findFirst().orElseThrow())
+            .containsEntry("match_status", "CANCELLED")
+            .containsEntry("cancel_reason", "Thời tiết xấu")
+            .containsEntry("added_item_id", addedItemId);
+        assertThat(x3Items.stream().filter(i -> f4.toString().equals(Objects.toString(i.get("festival_id"), ""))).findFirst()).isEmpty(); // STALE hidden
+        assertThat(db.queryForObject("SELECT match_status FROM trip.trip_festival_matches WHERE festival_id=?", String.class, f4)).isEqualTo("STALE");
+        assertThat(x3Items.stream().filter(i -> fNoPlace.toString().equals(Objects.toString(i.get("festival_id"), ""))).findFirst().orElseThrow())
+            .containsEntry("match_status", "ACTIVE"); // ended -> unchanged (P7A-12)
+
+        // P7A-09: PATCH segment destination_id -> keeps trip_destination_id, marks old matches STALE, keeps added_item_id
+        stubFestivalDetailStatus = Map.of();
+        service.segment(trip, USER, seg, match(trip), map("destination_id", DEST2.toString(), "start_date", "2027-01-05", "end_date", "2027-01-06"));
+        var afterMove = db.queryForMap("SELECT match_status, added_item_id FROM trip.trip_festival_matches WHERE festival_id=?", f3);
+        assertThat(afterMove.get("match_status")).isEqualTo("STALE");
+        assertThat(afterMove.get("added_item_id")).isEqualTo(addedItemId);
+        assertThat(db.queryForObject("SELECT count(*) FROM trip.itinerary_items WHERE item_id=?", Long.class, addedItemId)).isEqualTo(1L);
+
+        // P7A-15: 21 festivals across 2 pages (limit=20)
+        var many = new ArrayList<Map<String,Object>>();
+        for (int i = 0; i < 21; i++) {
+            many.add(festivalStub(UUID.randomUUID(), UUID.randomUUID(), DEST2, PLACE, "Fest " + i, "2027-01-05T08:00:00+07:00", "2027-01-05T12:00:00+07:00", "CONFIRMED", "PUBLISHED", "ACTIVE"));
+        }
+        stubFestivals = many;
+        var pageAll = festivalService.listForTrip(trip, USER);
+        assertThat((List<?>) pageAll.get("items")).hasSize(21);
     }
     @AfterAll static void stop(){stub.stop(0);}
 }

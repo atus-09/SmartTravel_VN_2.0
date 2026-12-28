@@ -858,5 +858,158 @@
       "status": "ACCEPTED",
       "version": 1
     }
+  },
+  "listTripFestivals": {
+    "path": "/api/v1/trips/40000000-0000-4000-8000-000000000001/festivals",
+    "method": "GET",
+    "status": 200,
+    "headers": {
+      "If-Match": "\"1\"",
+      "Idempotency-Key": "synthetic-fixed-key"
+    },
+    "response": {
+      "items": [
+        {
+          "match_id": "00000000-0000-4000-8000-000000000001",
+          "trip_id": "40000000-0000-4000-8000-000000000001",
+          "trip_destination_id": "00000000-0000-4000-8000-000000000001",
+          "destination_name": "synthetic",
+          "festival_id": "00000000-0000-4000-8000-000000000001",
+          "schedule_id": "00000000-0000-4000-8000-000000000001",
+          "festival_name": "synthetic",
+          "festival_version": 1,
+          "place_id": "10000000-0000-4000-8000-000000000001",
+          "place_name": "synthetic",
+          "source_url": "synthetic",
+          "cancel_reason": "synthetic",
+          "matched_from": "2026-10-08T00:00:00Z",
+          "matched_until": "2026-10-08T00:00:00Z",
+          "match_confidence": "CONFIRMED",
+          "match_status": "ACTIVE",
+          "dismissed_at": "2026-10-08T00:00:00Z",
+          "added_item_id": "00000000-0000-4000-8000-000000000001",
+          "version": 1
+        }
+      ],
+      "catalog_unavailable": false,
+      "as_of": "2026-10-08T00:00:00Z",
+      "watermark": 1
+    }
+  },
+  "addTripFestivalToItinerary": {
+    "path": "/api/v1/trips/40000000-0000-4000-8000-000000000001/festivals/00000000-0000-4000-8000-000000000001/add-to-itinerary",
+    "method": "POST",
+    "status": 201,
+    "headers": {
+      "If-Match": "\"1\"",
+      "Idempotency-Key": "synthetic-fixed-key"
+    },
+    "request": {
+      "day_id": "00000000-0000-4000-8000-000000000001",
+      "planned_start": null,
+      "duration_minutes": 0,
+      "note": "synthetic"
+    },
+    "response": {
+      "item_id": "00000000-0000-4000-8000-000000000001",
+      "place_id": "10000000-0000-4000-8000-000000000001",
+      "note": "synthetic",
+      "duration_minutes": 0,
+      "planned_start": null,
+      "activity_type": "VISIT",
+      "locked": false,
+      "rank": 0,
+      "source_version": 1,
+      "snapshot": {
+        "place_id": "10000000-0000-4000-8000-000000000001",
+        "name": "synthetic",
+        "name_en": "synthetic",
+        "address": "synthetic",
+        "description": "synthetic",
+        "status": "DRAFT",
+        "version": 1,
+        "latitude": 10.762622,
+        "longitude": 106.660172,
+        "category_ids": [
+          "20000000-0000-4000-8000-000000000001"
+        ],
+        "tag_ids": [
+          "00000000-0000-4000-8000-000000000001"
+        ],
+        "amenity_ids": [
+          "00000000-0000-4000-8000-000000000001"
+        ],
+        "geographic_unit_id": "00000000-0000-4000-8000-000000000001",
+        "destination_ids": [
+          "00000000-0000-4000-8000-000000000001"
+        ],
+        "price": 0,
+        "price_min": 0,
+        "price_max": 0,
+        "rating_avg": 0,
+        "review_count": 0,
+        "currency": "VND",
+        "opening_hours": [
+          {
+            "weekday": 0,
+            "open": "09:00",
+            "close": "17:00",
+            "overnight": false
+          }
+        ],
+        "media_keys": [
+          "synthetic"
+        ],
+        "source_version": 1,
+        "price_unit": "PER_ITEM",
+        "price_status": "UNKNOWN",
+        "price_source_url": "synthetic",
+        "price_verified_at": "2026-10-08T00:00:00Z",
+        "price_source_note": "synthetic",
+        "media": [
+          {
+            "media_id": "00000000-0000-4000-8000-000000000001",
+            "object_key": "synthetic",
+            "author": "synthetic",
+            "license": "synthetic",
+            "source_page_url": "synthetic",
+            "alt_text": "synthetic",
+            "sort_order": 1
+          }
+        ]
+      },
+      "version": 1
+    }
+  },
+  "dismissTripFestival": {
+    "path": "/api/v1/trips/40000000-0000-4000-8000-000000000001/festivals/00000000-0000-4000-8000-000000000001/dismiss",
+    "method": "POST",
+    "status": 200,
+    "headers": {
+      "If-Match": "\"1\"",
+      "Idempotency-Key": "synthetic-fixed-key"
+    },
+    "request": {},
+    "response": {
+      "match_id": "00000000-0000-4000-8000-000000000001",
+      "trip_id": "40000000-0000-4000-8000-000000000001",
+      "trip_destination_id": "00000000-0000-4000-8000-000000000001",
+      "destination_name": "synthetic",
+      "festival_id": "00000000-0000-4000-8000-000000000001",
+      "schedule_id": "00000000-0000-4000-8000-000000000001",
+      "festival_name": "synthetic",
+      "festival_version": 1,
+      "place_id": "10000000-0000-4000-8000-000000000001",
+      "place_name": "synthetic",
+      "source_url": "synthetic",
+      "cancel_reason": "synthetic",
+      "matched_from": "2026-10-08T00:00:00Z",
+      "matched_until": "2026-10-08T00:00:00Z",
+      "match_confidence": "CONFIRMED",
+      "match_status": "ACTIVE",
+      "dismissed_at": "2026-10-08T00:00:00Z",
+      "added_item_id": "00000000-0000-4000-8000-000000000001",
+      "version": 1
+    }
   }
 }
