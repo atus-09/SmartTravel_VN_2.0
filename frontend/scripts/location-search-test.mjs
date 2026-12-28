@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   buildAreasForProvince,
+  buildExploreApiFilters,
   buildExploreSearchParams,
   filterPlacesByLocation,
   haversineDistanceKm,
@@ -43,6 +44,17 @@ const PLACES = [
   { place_id: 'p-3', name: 'Quán Café Phố Cổ', address: '10 Hàng Gai, Hà Nội', geographic_unit_id: 'hn-w2', destination_ids: ['dest-hoan-kiem'], latitude: 21.03, longitude: 105.85 },
   { place_id: 'p-4', name: 'Nhà thờ Đức Bà', address: 'Quận 1, TP.HCM', geographic_unit_id: 'hcm-w1', destination_ids: ['dest-q1'], latitude: 10.779, longitude: 106.699 },
 ];
+
+test('Explore price filters round-trip through the URL and request OVERLAP matching', () => {
+  const filters = { geographicUnitId: 'hn', minPrice: '100000', maxPrice: '200000', priceUnit: 'PER_ITEM', includeUnknownPrice: 'true' };
+  const params = buildExploreSearchParams({ filters });
+  assert.deepEqual(readExploreFiltersFromSearch(`?${params}`).filters, filters);
+  assert.equal(params.has('priceMatch'), false);
+  assert.deepEqual(buildExploreApiFilters(filters), { ...filters, priceMatch: 'OVERLAP' });
+  assert.deepEqual(buildExploreApiFilters({ freeOnly: 'true' }), { freeOnly: 'true', priceMatch: 'OVERLAP' });
+  assert.deepEqual(buildExploreApiFilters({ minRating: '4', includeUnknownPrice: 'true' }), { minRating: '4' });
+  assert.deepEqual(readExploreFiltersFromSearch('?priceUnit=PER_HOUR&freeOnly=yes').filters, {});
+});
 
 test('P2-01: ha noi / Hà Nội / HA NOI deduplicate province-wide sample destination to exactly one PROVINCE', () => {
   const unitMap = buildGeoUnitMap(UNITS);
@@ -115,6 +127,12 @@ test('P2-07 & P2-08: GPS keys stripped from URL and Catalog requests; haversine 
   assert.equal(parsed.filters.destinationId, 'dest-ho-tay');
   assert.equal(parsed.filters.lat, undefined);
   assert.ok(haversineDistanceKm(21.0285, 105.8542, 21.0385, 105.8542) > 1.0);
+});
+
+test('Empty areas are hidden except the currently selected one', () => {
+  const ids = selected => buildAreasForProvince('hcm', DESTINATIONS, UNITS, PLACES, 'vi', selected).map(a => a.id);
+  assert.deepEqual(ids(''), ['dest-q1']);
+  assert.deepEqual(ids('dest-td').sort(), ['dest-q1', 'dest-td']);
 });
 
 test('P2-10: searchLocationSuggestions resolves province Huế, never district Huế', () => {
