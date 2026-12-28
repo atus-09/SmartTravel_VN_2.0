@@ -185,6 +185,7 @@ export function buildAreasForProvince(
   geographicUnits: LocationRecord[],
   places: LocationRecord[],
   locale: AppLocale,
+  selectedAreaId = '',
 ): AreaOption[] {
   if (!provinceId) return [];
   const unitMap = buildGeoUnitMap(geographicUnits);
@@ -228,7 +229,8 @@ export function buildAreasForProvince(
 
   const hasPopulatedArea = options.some(item => item.count > 0);
   // Hide empty areas (e.g. Thủ Đức/Dĩ An before batch 5A) when sibling areas already have places.
-  return hasPopulatedArea ? options.filter(item => item.count > 0) : options;
+  // The selected area always stays listed, otherwise an applied filter would silently lose its label.
+  return hasPopulatedArea ? options.filter(item => item.count > 0 || item.id === selectedAreaId) : options;
 }
 
 function matchRank(queryNorm: string, candidates: string[]): number {
