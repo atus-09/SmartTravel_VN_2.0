@@ -287,7 +287,8 @@ export function RecommendationSection({ travel, onNavigate, busy: externalBusy =
       };
       if (activeFilters.destinationId && UUID_RE.test(activeFilters.destinationId)) {
         payload.destination_id = activeFilters.destinationId;
-      } else if (activeFilters.geographicUnitId && UUID_RE.test(activeFilters.geographicUnitId)) {
+      }
+      if (activeFilters.geographicUnitId && UUID_RE.test(activeFilters.geographicUnitId)) {
         payload.geographic_unit_id = activeFilters.geographicUnitId;
         payload.expanded_geo_unit_ids = expandGeoUnitIds(activeFilters.geographicUnitId);
       }

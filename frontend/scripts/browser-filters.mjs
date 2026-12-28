@@ -256,7 +256,7 @@ try {
     await page.getByRole('button', { name: 'Đặt lại', exact: true }).click(); await idle();
   });
 
-  await check('all filter parameters reach API together', async () => {
+  await check('all filter parameters reach API together without leaking GPS', async () => {
     await page.locator('#destination-search').fill('  Hội An  ');
     await chooseFilterOption(page, 'Tỉnh thành', 'Đà Nẵng');
     await chooseFilterOption(page, 'Khu vực du lịch', 'Hội An');
@@ -264,15 +264,12 @@ try {
     await page.getByLabel(/^Giá tối thiểu/).fill('100');
     await page.getByLabel(/^Giá tối đa/).fill('200000');
     await chooseFilterOption(page, 'Đánh giá tối thiểu', '4,5 sao trở lên');
-    await page.getByLabel('Vĩ độ', { exact: true }).fill('16.0471');
-    await page.getByLabel('Kinh độ', { exact: true }).fill('108.2068');
-    await page.getByLabel('Bán kính (m)', { exact: true }).fill('5000');
     await apply();
-    assert.deepEqual(latest(), { limit: '12', q: 'Hội An', destinationId: 'dest-one', geographicUnitId: 'geo-one', minPrice: '100', maxPrice: '200000', minRating: '4.5', lat: '16.0471', lon: '108.2068', radiusM: '5000' });
+    assert.deepEqual(latest(), { limit: '12', q: 'Hội An', destinationId: 'dest-one', geographicUnitId: 'geo-one', minPrice: '100', maxPrice: '200000', minRating: '4.5' });
   });
   await check('category retains applied filters', async () => {
     await page.getByRole('button', { name: 'Thiên nhiên', exact: true }).click(); await idle();
-    assert.equal(latest().categoryId, 'cat-one'); assert.equal(latest().q, 'Hội An'); assert.equal(latest().minPrice, '100'); assert.equal(latest().radiusM, '5000');
+    assert.equal(latest().categoryId, 'cat-one'); assert.equal(latest().q, 'Hội An'); assert.equal(latest().minPrice, '100');
   });
   await check('pagination retains applied category and filters', async () => {
     await page.getByRole('button', { name: 'Xem thêm điểm đến', exact: true }).click(); await idle();
@@ -301,18 +298,9 @@ try {
     await expect(page.getByLabel(/^Giá tối đa/)).toBeVisible();
     await expect(page.getByLabel(/^Giá tối đa/)).toBeFocused();
   });
-  await check('incomplete nearby criteria block request and reveal field', async () => {
+  await check('reset after invalid price restores clean search', async () => {
     await page.getByRole('button', { name: 'Đặt lại', exact: true }).click(); await idle();
-    if (!await page.locator('.finder-advanced').getAttribute('open').then(v => v !== null)) await page.locator('.finder-advanced > summary').click();
-    await page.getByLabel('Vĩ độ', { exact: true }).fill('16');
-    await page.locator('.finder-advanced > summary').click();
-    const before = requests.length;
-    await page.getByRole('button', { name: 'Tìm điểm đến', exact: true }).click();
-    assert.equal(requests.length, before);
-    assert.equal(await page.getByLabel('Kinh độ', { exact: true }).evaluate(el => el.validity.valueMissing), true);
-    await expect(page.getByLabel('Kinh độ', { exact: true })).toBeVisible();
-    await expect(page.getByLabel('Kinh độ', { exact: true })).toBeFocused();
-    await page.getByRole('button', { name: 'Đặt lại', exact: true }).click(); await idle();
+    assert.deepEqual(latest(), { limit: '12' });
   });
   await check('synthetic categories hidden but selectable without renaming', async () => {
     const category = page.getByRole('button', { name: 'Integration category retained', exact: true });

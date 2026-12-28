@@ -142,7 +142,7 @@ export function ContributionsPanel({ travel }: { travel: TravelClient }) {
       await refreshKycStatus();
       const [catRes, geoRes] = await Promise.allSettled([
         travel.read<Page>('catalog', '/categories?limit=100'),
-        travel.read<Page>('catalog', '/geographic-units?limit=100'),
+        travel.readAll('catalog', '/geographic-units'),
         loadMyContributedPlaces(),
         loadLegacyContributions(),
       ]);
