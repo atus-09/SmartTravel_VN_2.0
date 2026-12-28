@@ -3,6 +3,7 @@ import { ApiError, type Resource, type TravelClient } from '../../../shared/api'
 import { hydratePlaceWithOpenData, loadOpenDataPlaces } from '../../places/osmCatalog';
 import { cachedTaxonomy } from '../../places/catalogCache';
 import { rowId, snapshot } from '../TripMap';
+import type { TripFestivalMatch } from '../TripFestivalBanner';
 import {
   MAX_TRIP_DAYS,
   addDaysIso,
@@ -136,6 +137,8 @@ export function useTripWorkspace(
   const [categories, setCategories] = useState<Resource[]>([]);
   const [destinations, setDestinations] = useState<Resource[]>([]);
   const [openDataPlaces, setOpenDataPlaces] = useState<Resource[]>([]);
+  const [festivals, setFestivals] = useState<TripFestivalMatch[]>([]);
+  const [festivalsUnavailable, setFestivalsUnavailable] = useState(false);
 
   const [sync, setSync] = useState<SyncState>('idle');
   const [error, setError] = useState('');
@@ -177,6 +180,20 @@ export function useTripWorkspace(
     applyTrip(res.data, res.headers);
     return res.data;
   }, [travel, tripId, applyTrip]);
+
+  const refreshFestivals = useCallback(async (targetId = tripId) => {
+    if (!targetId) return;
+    try {
+      const res = await travel.read<{ items?: TripFestivalMatch[]; catalog_unavailable?: boolean }>(
+        'trip',
+        `/trips/${targetId}/festivals`,
+      );
+      setFestivals(Array.isArray(res?.items) ? res.items : []);
+      setFestivalsUnavailable(Boolean(res?.catalog_unavailable));
+    } catch {
+      setFestivalsUnavailable(true);
+    }
+  }, [travel, tripId]);
 
   const updateCachedDayItems = useCallback((targetDayId: string, nextItems: Resource[], version: number) => {
     const entry: DaySummaryCacheEntry = { status: 'loaded', items: nextItems, tripVersion: version };
@@ -379,7 +396,10 @@ export function useTripWorkspace(
     setDaySummaries({});
     setSchedule(null);
     setDayWarningCounts({});
+    setFestivals([]);
+    setFestivalsUnavailable(false);
     void loadWorkspace();
+    void refreshFestivals(tripId);
     return () => {
       requestGen.current++;
       if (moveTimerRef.current) window.clearTimeout(moveTimerRef.current);
@@ -845,6 +865,36 @@ export function useTripWorkspace(
     categories,
     destinations,
     openDataPlaces,
+    festivals,
+    festivalsUnavailable,
+    refreshFestivals,
+    addFestivalToItinerary: async (match: TripFestivalMatch, targetDayId: string) => {
+      const outcome = await mutate({
+        tripId,
+        dayId: targetDayId,
+        path: `${base}/festivals/${match.match_id}/add-to-itinerary`,
+        method: 'POST',
+        body: { day_id: targetDayId, duration_minutes: 90 },
+        key: crypto.randomUUID(),
+        after: async () => {
+          await refreshFestivals(tripId);
+        },
+      });
+      return outcome;
+    },
+    dismissFestival: async (match: TripFestivalMatch) => {
+      const outcome = await mutate({
+        tripId,
+        path: `${base}/festivals/${match.match_id}/dismiss`,
+        method: 'POST',
+        body: {},
+        key: crypto.randomUUID(),
+        after: async () => {
+          await refreshFestivals(tripId);
+        },
+      });
+      return outcome;
+    },
     sync,
     error,
     setError,
