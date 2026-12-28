@@ -86,26 +86,42 @@ export function AppContent() {
     });
   }
 
-  function handleOpenTrip(tripId: string, dayId?: string | null) {
-    const query = dayId ? `?ngay=${encodeURIComponent(dayId)}` : '';
-    const path = `${SECTION_PATHS['Chuyến đi']}/${encodeURIComponent(tripId)}${query}`;
+  function handleOpenTrip(tripId: string, dayId?: string | null, festivalId?: string | null) {
+    const params = new URLSearchParams();
+    if (dayId) params.set('ngay', dayId);
+    if (festivalId) params.set('festival', festivalId);
+    const qs = params.toString();
+    const path = `${SECTION_PATHS['Chuyến đi']}/${encodeURIComponent(tripId)}${qs ? `?${qs}` : ''}`;
     if (window.location.pathname + window.location.search + window.location.hash !== path) {
       window.history.pushState(null, '', path);
     }
     setIsMenuOpen(false);
     startTransition(() => {
-      setRouteState({ section: 'Chuyến đi', canonicalUrl: path, tripId, dayId: dayId ?? null });
+      setRouteState({ section: 'Chuyến đi', canonicalUrl: path, tripId, dayId: dayId ?? null, festivalId: festivalId ?? null });
       window.scrollTo({ top: 0, behavior: 'instant' });
     });
   }
 
   function handleDayUrlSync(dayId: string | null) {
     if (!routeState.tripId) return;
-    const query = dayId ? `?ngay=${encodeURIComponent(dayId)}` : '';
-    const nextUrl = `${SECTION_PATHS['Chuyến đi']}/${encodeURIComponent(routeState.tripId)}${query}`;
+    const params = new URLSearchParams(window.location.search);
+    if (dayId) params.set('ngay', dayId);
+    else params.delete('ngay');
+    const qs = params.toString();
+    const nextUrl = `${SECTION_PATHS['Chuyến đi']}/${encodeURIComponent(routeState.tripId)}${qs ? `?${qs}` : ''}`;
     if (window.location.pathname + window.location.search !== nextUrl) {
       window.history.replaceState(null, '', nextUrl);
     }
+  }
+
+  function handleClearFestivalParam() {
+    if (!routeState.tripId) return;
+    const params = new URLSearchParams(window.location.search);
+    params.delete('festival');
+    const qs = params.toString();
+    const nextUrl = `${SECTION_PATHS['Chuyến đi']}/${encodeURIComponent(routeState.tripId)}${qs ? `?${qs}` : ''}`;
+    window.history.replaceState(null, '', nextUrl);
+    setRouteState(prev => ({ ...prev, canonicalUrl: nextUrl, festivalId: null }));
   }
 
   function handleGuestStartFromTemplate(template: TripSuggestionTemplate) {
@@ -280,9 +296,11 @@ export function AppContent() {
               travel={travelClient}
               tripId={routeState.tripId}
               initialDayId={routeState.dayId}
+              initialFestivalId={routeState.festivalId}
               suggestedPlace={suggestedPlace}
               onBackToTrips={() => handleNavigate('Chuyến đi')}
               onDayUrlSync={handleDayUrlSync}
+              onCloseFestivalDetail={handleClearFestivalParam}
             />
           ) : (
             <TripListPage
@@ -295,7 +313,10 @@ export function AppContent() {
         )}
 
         {activeSection === 'Thông báo' && (
-          <NotificationPanel travel={travelClient} />
+          <NotificationPanel
+            travel={travelClient}
+            onOpenTripFestival={(tripId, festivalId) => handleOpenTrip(tripId, null, festivalId ?? null)}
+          />
         )}
 
         {activeSection === 'Tài khoản' && (

@@ -18,6 +18,7 @@ export interface ResolvedRoute {
   canonicalUrl: string | null;
   tripId?: string | null;
   dayId?: string | null;
+  festivalId?: string | null;
 }
 
 export function isSection(section: string): section is Section {
@@ -43,8 +44,9 @@ export function resolveRoute({ pathname, search, hash }: Pick<Location, 'pathnam
     if (!tripId.trim()) return { section: null, canonicalUrl: null };
     const params = new URLSearchParams(search);
     const dayId = params.get('ngay') || null;
+    const festivalId = params.get('festival') || null;
     const canonicalUrl = `${SECTION_PATHS['Chuyến đi']}/${encodeURIComponent(tripId)}${search}${hash}`;
-    return { section: 'Chuyến đi', canonicalUrl, tripId, dayId };
+    return { section: 'Chuyến đi', canonicalUrl, tripId, dayId, ...(festivalId ? { festivalId } : {}) };
   }
 
   const matched = (Object.entries(SECTION_PATHS) as [Section, string][])
