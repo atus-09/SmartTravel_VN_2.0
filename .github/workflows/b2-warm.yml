@@ -1,17 +1,25 @@
 name: B2 warm window
+# Writes a KEDA cron rule once. Azure then keeps the schedule itself, so there is no GitHub cron here.
 on:
-  schedule:
-    - cron: '53 0 * * *'
-    - cron: '13 1 * * *'
-    - cron: '3 9,11,13 * * *'
-    - cron: '33 13 * * *'
   workflow_dispatch:
     inputs:
       mode:
+        description: 'on: set the warm dates, off: remove them'
         type: choice
-        options: [reconcile, 'off']
-        default: reconcile
+        options: ['off', 'on']
+        default: 'off'
         required: true
+      start:
+        description: 'First warm date, YYYY-MM-DD (default: today in Vietnam)'
+        type: string
+      days:
+        description: 'Number of days, 1 to 7'
+        type: string
+        default: '1'
+      end_hour:
+        type: choice
+        options: ['16', '18', '20']
+        default: '16'
 permissions:
   contents: read
   id-token: write
@@ -19,16 +27,16 @@ concurrency:
   group: deploy-b1-production
   cancel-in-progress: false
 jobs:
-  reconcile:
+  apply:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     env:
-      B2_ENABLED: ${{ vars.B2_ENABLED }}
-      B2_END_HOUR: ${{ vars.B2_END_HOUR }}
-      B2_UNTIL: ${{ vars.B2_UNTIL }}
       AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-      MODE: ${{ inputs.mode || 'reconcile' }}
+      MODE: ${{ inputs.mode }}
+      START: ${{ inputs.start }}
+      DAYS: ${{ inputs.days }}
+      END_HOUR: ${{ inputs.end_hour }}
     steps:
       - uses: actions/checkout@v4
       - uses: azure/login@v2
@@ -38,5 +46,8 @@ jobs:
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       - name: Test schedule policy
         run: python -m unittest discover -s backend/platform/azure -p test_b2_schedule.py -v
-      - name: Reconcile warm window
-        run: python backend/platform/azure/b2_schedule.py --mode "$MODE" --apply
+      - name: Apply warm window
+        run: |
+          ARGS=(--mode "$MODE" --days "$DAYS" --end-hour "$END_HOUR" --apply)
+          if [ -n "$START" ]; then ARGS+=(--start "$START"); fi
+          python backend/platform/azure/b2_schedule.py "${ARGS[@]}"

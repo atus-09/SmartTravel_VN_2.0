@@ -28,6 +28,18 @@ Cấu hình chuẩn cho **Azure for Students** (`malaysiawest`, gần Việt Nam
    ```
 5. Nhớ mở IP outbound của `cae-smarttravel-b1` (hoặc tạm `0.0.0.0/0` khi test) trong **MongoDB Atlas Network Access** để `community` kết nối được tới `community_db`.
 
+### Giữ ấm cho ngày demo
+
+Gateway và Catalog khởi động nguội mất 42–66 giây. Đặt lịch KEDA cho đúng ngày cần, ngoài lịch vẫn scale-to-zero (mỗi ngày 8 giờ tốn khoảng 14.400 vCPU-s trong 180.000 vCPU-s miễn phí mỗi tháng):
+```bash
+gh workflow run b2-warm.yml --ref main -f mode=on -f start=2026-12-29 -f days=1 -f end_hour=16
+gh workflow run b2-warm.yml --ref main -f mode=off
+```
+
+### Khi đổi tên hoặc chuyển owner repo GitHub
+
+Phải làm cùng lúc, nếu không production sẽ ngừng ở lần khởi động nguội kế tiếp: (1) trỏ image 7 app sang `ghcr.io/<owner-mới>` và xác nhận package công khai; (2) đổi subject của federated credential trên app `sp-smarttravel-b1-github` và identity `id-smarttravel-b2`; (3) xóa credential còn tin owner cũ.
+
 ---
 
 ## Giám sát tài nguyên, chi phí & hoạt động deploy (PA 1 + PA 2 + Thông báo Deploy)

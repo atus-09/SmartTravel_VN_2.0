@@ -290,8 +290,12 @@ jobs:
           az containerapp update "${UPDATE_ARGS[@]}"
 
   deploy-frontend:
-    needs: detect-changes
-    if: needs.detect-changes.outputs.deploy_frontend == 'true'
+    # A frontend must never go live ahead of a backend that failed to deploy.
+    needs: [detect-changes, deploy-backend]
+    if: >-
+      !cancelled()
+      && needs.detect-changes.outputs.deploy_frontend == 'true'
+      && (needs.deploy-backend.result == 'success' || needs.deploy-backend.result == 'skipped')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
